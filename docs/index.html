@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MQ Viewer — desktop client for IBM MQ</title>
+<meta name="description" content="MQ Viewer is a free, open-source desktop app for IBM MQ: browse queues without consuming messages, inspect all 29 MQMD fields, reveal control characters and put templated test messages. Windows, macOS and Linux." />
+<meta property="og:title" content="MQ Viewer — desktop client for IBM MQ" />
+<meta property="og:description" content="MQ Viewer is a free, open-source desktop app for IBM MQ: browse queues without consuming messages, inspect all 29 MQMD fields, reveal control characters and put templated test messages. Windows, macOS and Linux." />
+<meta property="og:image" content="https://sametakbal.github.io/mq-viewer/screenshots/browse.png" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="theme-color" content="#0d0f12" />
+<link rel="icon" type="image/png" href="assets/favicon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" />
+<style>
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+body { margin: 0; background: #0d0f12; color-scheme: dark; }
+.mq {
+  --bg: #0d0f12;
+  --alt: #121519;
+  --panel: #16191d;
+  --line: #262a31;
+  --text: #e4e7eb;
+  --muted: #a3aab4;
+  --acc: #4cc9d1;
+  --acc-ink: #04191c;
+  --org: #f2803a;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  font-size: 17px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+.mq * { box-sizing: border-box; }
+.mq [id] { scroll-margin-top: 76px; }
+.mq a { color: var(--acc); text-decoration: none; }
+.mq a:hover { color: #8fe3e8; }
+.mq :where(a:any-link, button, [tabindex]):focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.mq h1:focus { outline: none; }
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+.skip-link {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 100;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--acc);
+  color: var(--acc-ink);
+  font-weight: 600;
+  font-size: 14px;
+}
+.mq .skip-link:hover { color: var(--acc-ink); background: #7adbe1; }
+.mq code, .mq pre { font-family: "JetBrains Mono", ui-monospace, monospace; }
+.mq code { font-size: .88em; background: #1e2227; padding: 1px 6px; border-radius: 5px; color: #d6dadf; }
+.mq pre code { font-size: inherit; background: none; padding: 0; border-radius: 0; color: inherit; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+.nav { position: sticky; top: 0; z-index: 10; background: rgba(13, 15, 18, .85); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.nav-in { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 64px; }
+.mq .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; font-size: 17px; }
+.brand img { display: block; border-radius: 6px; }
+.nav-links { display: flex; align-items: center; gap: 26px; }
+.mq .nav-links a { color: var(--muted); font-size: 15px; padding: 6px 0; }
+.mq .nav-links a:hover { color: var(--text); }
+.btn { display: inline-flex; align-items: center; gap: 9px; min-height: 46px; padding: 0 22px; border-radius: 10px; font-weight: 600; font-size: 16px; border: 1px solid transparent; }
+.btn-sm { min-height: 38px; padding: 0 14px; font-size: 14px; }
+.mq .nav-links .btn { padding: 0 14px; }
+.mq .btn-primary { background: var(--acc); color: var(--acc-ink); }
+.mq .btn-primary:hover { background: #7adbe1; color: var(--acc-ink); }
+.mq .btn-ghost { border-color: #343a43; color: var(--text); }
+.mq .btn-ghost:hover { border-color: var(--acc); color: var(--text); }
+.mq .nav-links .btn-ghost { color: var(--text); }
+.hero { padding: 96px 0 40px; text-align: center; background: radial-gradient(900px 420px at 50% -60px, rgba(76, 201, 209, .16), transparent 70%); }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 24px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; font: 500 13px/1.4 "JetBrains Mono", monospace; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #5fd38a; }
+.hero h1 { margin: 0 auto; max-width: 880px; font-size: 64px; line-height: 1.06; letter-spacing: -.025em; font-weight: 700; }
+.acc { color: var(--acc); }
+.lead { max-width: 680px; margin: 24px auto 0; font-size: 20px; color: var(--muted); }
+.cta { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 36px; }
+.platforms { margin: 18px 0 0; font-size: 14px; color: var(--muted); }
+.shot { display: block; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--panel); box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
+.shot img { display: block; width: 100%; height: auto; }
+.hero-shot { margin-top: 64px; }
+.sec { padding: 110px 0; }
+.sec-alt { background: var(--alt); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.kicker { margin: 0 0 12px; font: 600 13px/1.4 "JetBrains Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--org); text-align: center; }
+.sec h2 { margin: 0 auto 56px; max-width: 760px; font-size: 42px; line-height: 1.15; letter-spacing: -.02em; text-align: center; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.card { padding: 26px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.ic { display: flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 10px; background: rgba(76, 201, 209, .1); color: var(--acc); }
+.card h3 { margin: 18px 0 8px; font-size: 18px; }
+.card p { margin: 0; font-size: 15px; color: var(--muted); }
+.split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: center; }
+.split .kicker, .split h2 { text-align: left; margin-left: 0; }
+.split h2 { margin-bottom: 18px; }
+.body { margin: 0; color: var(--muted); }
+.center { text-align: center; margin: -36px auto 40px; max-width: 640px; }
+.code { margin: 24px 0 0; padding: 22px 24px; background: #0a0c0e; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; line-height: 1.75; color: #e4e7eb; overflow-x: auto; white-space: pre; }
+.code .c { color: #7d848e; }
+.code .ctl { display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 4px; background: rgba(242, 128, 58, .16); border: 1px solid rgba(242, 128, 58, .4); color: #f6a56e; font-size: .85em; line-height: 1.4; }
+.code .k { color: var(--acc); }
+.gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 28px; }
+.gallery figure { margin: 0; }
+.gallery .shot { box-shadow: 0 18px 50px rgba(0, 0, 0, .4); }
+.gallery figcaption { margin-top: 14px; font-size: 15px; color: var(--muted); }
+.gallery b { color: var(--text); }
+.dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; max-width: 900px; margin: 0 auto; }
+.mq .dl-card { display: flex; flex-direction: column; gap: 6px; padding: 28px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); }
+.mq .dl-card:hover { border-color: var(--acc); color: var(--text); }
+.os { font-size: 22px; font-weight: 600; }
+.pk { font: 14px/1.5 "JetBrains Mono", monospace; color: var(--muted); }
+.note { margin: 28px auto 0; text-align: center; font-size: 15px; color: var(--muted); }
+.arch { display: grid; grid-template-columns: minmax(0, 1fr) 220px minmax(0, 1fr); align-items: center; gap: 0; }
+.arch-box { display: flex; flex-direction: column; gap: 8px; padding: 28px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.arch-box b { font-size: 20px; }
+.arch-box span:last-child { font-size: 15px; color: var(--muted); }
+.tag { align-self: flex-start; padding: 3px 10px; border-radius: 6px; font: 600 12px/1.5 "JetBrains Mono", monospace; background: rgba(76, 201, 209, .12); color: var(--acc); }
+.tag-o { background: rgba(242, 128, 58, .12); color: var(--org); }
+.arch-link { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 12px; font: 12px/1.4 "JetBrains Mono", monospace; color: var(--muted); text-align: center; }
+.arch-link i { display: block; width: 100%; height: 2px; background: linear-gradient(90deg, var(--acc), var(--org)); }
+.dev { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: center; margin-top: 72px; }
+.dev h3 { margin: 0 0 8px; font-size: 22px; }
+.dev .code { margin: 0; }
+.foot { padding: 40px 0; border-top: 1px solid var(--line); }
+.foot-in { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+.foot p { margin: 0; font-size: 14px; color: var(--muted); }
+#templates { background: var(--bg); }
+.sec-alt + #templates { border-top: 0; }
+.split-rev { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
+.fn-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; padding: 0; list-style: none; }
+.mq .fn-list code { display: inline-block; padding: 4px 10px; border: 1px solid var(--line); background: var(--panel); color: #cfe9eb; font-size: 13px; }
+.gen { display: flex; flex-direction: column; gap: 10px; }
+.gen-pane .code { margin: 0; }
+.gen-label { margin: 0 0 8px; font: 500 12px/1.4 "JetBrains Mono", monospace; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+.gen-label b { color: var(--acc); }
+.code .fn { color: var(--acc); }
+.code .out { color: #f6a56e; }
+.gen-arrow { display: flex; justify-content: center; color: var(--muted); }
+.mq .btn-coffee { background: #ffdd00; color: #1a1600; }
+.mq .btn-coffee:hover { background: #ffe740; color: #1a1600; }
+.mq .nav-links .btn-coffee { color: #1a1600; }
+.support { padding: 0 0 110px; }
+.support-in { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 32px; padding: 44px 48px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(135deg, rgba(255, 221, 0, .07), rgba(76, 201, 209, .06)), var(--panel); }
+.support-in > div:first-child { flex: 1 1 420px; min-width: 0; }
+.support h2 { margin: 0 0 10px; font-size: 30px; line-height: 1.2; letter-spacing: -.015em; }
+.support .body { max-width: 560px; }
+.support-cta { display: flex; flex-wrap: wrap; gap: 12px; }
+@media (max-width: 980px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .split, .split-rev, .dev { grid-template-columns: minmax(0, 1fr); }
+  .hero h1 { font-size: 48px; }
+}
+@media (max-width: 680px) {
+  .hide-sm {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    white-space: nowrap;
+  }
+  .mq .nav-links .btn-coffee { padding: 0 11px; }
+  .support-in { padding: 32px 24px; }
+  .support h2 { font-size: 26px; }
+  .nav-links { gap: 12px; }
+  .nav-links a:not(.btn) { display: none; }
+  .grid, .gallery, .dl { grid-template-columns: minmax(0, 1fr); }
+  .arch { grid-template-columns: minmax(0, 1fr); }
+  .arch-link { padding: 18px 0; }
+  .arch-link i { width: 2px; height: 28px; }
+  .hero { padding-top: 64px; }
+  .hero h1 { font-size: 38px; }
+  .lead { font-size: 18px; }
+  .sec { padding: 80px 0; }
+  .sec h2 { font-size: 32px; }
+}
+</style>
+</head>
+<body>
+<div class="mq">
+<header class="nav">
+<a class="skip-link visually-hidden" href="#main-content">Skip to main content</a>
+<div class="wrap nav-in">
+<a class="brand" href="#top"><img src="assets/logo.png" alt="" width="32" height="32" /><span>MQ Viewer</span></a>
+<nav class="nav-links" aria-label="Main">
+<a href="#features">Features</a>
+<a href="#inspect">Inspect</a>
+<a href="#templates">Templates</a>
+<a href="#screenshots">Screenshots</a>
+<a href="#install">Install</a>
+<a class="btn btn-coffee btn-sm" href="https://buymeacoffee.com/sametakbal"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"></path><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"></path><path d="M6 2v2"></path><path d="M10 2v2"></path><path d="M14 2v2"></path></svg><span class="hide-sm">Buy me a coffee</span></a>
+<a class="btn btn-ghost btn-sm" href="https://github.com/sametakbal/mq-viewer"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"></path></svg>GitHub</a>
+</nav>
+</div>
+</header>
+
+<main>
+<section class="hero" id="top">
+<div class="wrap">
+<p class="eyebrow"><span class="dot" aria-hidden="true"></span>Free &amp; open source · MIT</p>
+<h1 id="main-content" tabindex="-1">A fast desktop client for your <span class="acc">IBM MQ</span> queues.</h1>
+<p class="lead">Browse queues without consuming messages, read every MQMD field and message property, inspect hidden control characters, and put templated test messages. Connects directly over SVRCONN — no mqweb, no server.</p>
+<div class="cta">
+<a class="btn btn-primary" href="https://github.com/sametakbal/mq-viewer/releases/latest"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>Download</a>
+<a class="btn btn-ghost" href="https://github.com/sametakbal/mq-viewer">View source on GitHub</a>
+</div>
+<p class="platforms">Windows · macOS · Linux — Java runtime and IBM MQ client bundled</p>
+<div class="shot hero-shot"><img src="screenshots/browse.png" alt="MQ Viewer browsing PAYMENTS.IN with a JSON message open" width="1600" height="980" fetchpriority="high" /></div>
+</div>
+</section>
+
+<section class="sec" id="features">
+<div class="wrap">
+<p class="kicker">Features</p>
+<h2>Everything you reach for when debugging a queue.</h2>
+<div class="grid">
+<article class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg></div><h3>Connections in folders</h3><p>Organise queue managers in folders and tag each one DEV, TEST or PROD with a colour. Export and import them as JSON — passwords never included.</p></article>
+<article class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></div><h3>TLS &amp; OS keychain</h3><p>Cipher specs, PKCS#12/JKS keystores and truststores, cert labels and SSL peer names. Handshake errors show the server certificate chain. Secrets live in the OS keychain.</p></article>
+<article class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"></path><path d="M7 16h10"></path><path d="M7 11h13"></path><path d="M7 6h6"></path></svg></div><h3>Queue depth &amp; handles</h3><p>Depth bars turn yellow at 70% and red at 85% of max depth. See <code>IPPROCS</code>/<code>OPPROCS</code> handle counts, filter by queue type and hide <code>SYSTEM.*</code> queues.</p></article>
+<article class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg></div><h3>Read-only browse</h3><p>Reading a queue never removes messages. Search payloads with plain text or regex, page through results and highlight newly arrived messages with auto-refresh.</p></article>
+<article class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-4 4 4 4"></path><path d="m16 8 4 4-4 4"></path><path d="m14 4-4 16"></path></svg></div><h3>All 29 MQMD fields</h3><p>View payloads as Text, JSON, XML or Hex alongside message properties and every MQMD header field with its constant name, such as <code>MQPER_PERSISTENT</code>.</p></article>
+<article class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 4v16"></path><path d="M17 4v16"></path><path d="M19 4H9.5a4.5 4.5 0 0 0 0 9H13"></path></svg></div><h3>Control characters</h3><p>Reveal CR, LF, TAB and ASCII controls like SOH, STX, ETX and NUL as visible markers with a summary — and insert them directly when putting messages.</p></article>
+<article class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"></path><path d="M22 2 15 22l-4-9-9-4Z"></path></svg></div><h3>Put, templates &amp; drafts</h3><p>Highlighted JSON/XML editor with MQMD options, properties, file loading and batch templates. Save drafts per queue and send them in one click.</p></article>
+<article class="card"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg></div><h3>Safe purge &amp; MQRC help</h3><p>Delete by MsgId or purge with <code>CLEAR QLOCAL</code> — PROD connections require typing the queue name. Error screens explain MQRC codes with automatic retry.</p></article>
+</div>
+</div>
+</section>
+
+<section class="sec sec-alt" id="inspect">
+<div class="wrap split">
+<div class="split-text">
+<p class="kicker">Message inspection</p>
+<h2>See every byte and header, untouched.</h2>
+<p class="body">Browse mode never consumes messages from a queue. Toggle visible control characters to inspect FIX or framed payloads at a glance, search with regex, and check all 29 MQMD fields and message properties in one panel.</p>
+<pre class="code" role="region" aria-label="Control characters and MQMD metadata example" tabindex="0"><code><span class="c"># Control characters: SOH×11</span>
+8=FIX.4.4<span class="ctl">SOH</span>9=112<span class="ctl">SOH</span>35=D<span class="ctl">SOH</span>49=PAYAPI<span class="ctl">SOH</span>56=BANK<span class="ctl">SOH</span>
+11=ORD-1001<span class="ctl">SOH</span>55=EURUSD<span class="ctl">SOH</span>38=1000000<span class="ctl">SOH</span>10=128<span class="ctl">SOH</span>
+
+<span class="c"># MQMD &amp; encoding</span>
+<span class="k">Persistence</span>  1 MQPER_PERSISTENT
+<span class="k">MsgType</span>      8 MQMT_DATAGRAM
+<span class="k">CodedCharSet</span> 1208 UTF-8</code></pre>
+</div>
+<div class="shot"><img src="screenshots/control-characters.png" alt="SOH-separated FIX message in FIX.OUT with control characters highlighted" width="1600" height="980" loading="lazy" /></div>
+</div>
+</section>
+
+<section class="sec" id="templates">
+<div class="wrap split split-rev">
+<div class="split-text">
+<p class="kicker">Body templates</p>
+<h2>Send a batch of distinct messages in one click.</h2>
+<p class="body">Drop expressions like <code>{{uuid()}}</code> or <code>{{randomDecimal(10, 500, 2)}}</code> into the Put dialog body. Set a send count and every copy is rendered on its own — preview the batch before sending, with no JavaScript eval.</p>
+<ul class="fn-list" role="list">
+<li><code>{{index(1, 6)}}</code></li>
+<li><code>{{randomNumber(1, 1000)}}</code></li>
+<li><code>{{randomDecimal(10, 500, 2)}}</code></li>
+<li><code>{{randomString(8)}}</code></li>
+<li><code>{{randomHex(16)}}</code></li>
+<li><code>{{uuid()}}</code></li>
+<li><code>{{pick('EUR', 'USD', 'TRY')}}</code></li>
+<li><code>{{now()}}</code></li>
+<li><code>{{timestamp()}}</code></li>
+</ul>
+</div>
+<div class="gen">
+<div class="gen-pane">
+<p class="gen-label" id="tpl-input-label">Body · send count <b>50</b></p>
+<pre class="code" role="region" aria-labelledby="tpl-input-label" tabindex="0"><code>{
+  "id": "<span class="fn">{{uuid()}}</span>",
+  "seq": <span class="fn">{{index()}}</span>,
+  "ref": "ORD-<span class="fn">{{index(1, 6)}}</span>",
+  "amount": <span class="fn">{{randomDecimal(10, 500, 2)}}</span>,
+  "currency": "<span class="fn">{{pick('EUR', 'USD', 'TRY')}}</span>",
+  "createdAt": "<span class="fn">{{now()}}</span>"
+}</code></pre>
+</div>
+<div class="gen-arrow" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="m6 13 6 6 6-6"></path></svg></div>
+<div class="gen-pane">
+<p class="gen-label" id="tpl-output-label">Message 2 of 50</p>
+<pre class="code" role="region" aria-labelledby="tpl-output-label" tabindex="0"><code>{
+  "id": "<span class="out">9b2e4f1c-7a30-4d8e-b5c2-1f6a0e93d7b4</span>",
+  "seq": <span class="out">2</span>,
+  "ref": "ORD-<span class="out">000002</span>",
+  "amount": <span class="out">218.47</span>,
+  "currency": "<span class="out">EUR</span>",
+  "createdAt": "<span class="out">2026-11-26T19:42:08.311Z</span>"
+}</code></pre>
+</div>
+</div>
+</div>
+</section>
+
+<section class="sec" id="screenshots">
+<div class="wrap">
+<p class="kicker">Screenshots</p>
+<h2>A closer look.</h2>
+<div class="gallery">
+<figure><a class="shot" href="screenshots/queues.png"><img src="screenshots/queues.png" alt="Queue list with depth bars, IPPROCS and OPPROCS handle counts" width="1600" height="980" loading="lazy" /></a><figcaption><b>Queues</b> — depth bars, IPPROCS/OPPROCS and "no consumers" hints</figcaption></figure>
+<figure><a class="shot" href="screenshots/put-message.png"><img src="screenshots/put-message.png" alt="Put message dialog with JSON editor, MQMD options, properties and drafts" width="1600" height="980" loading="lazy" /></a><figcaption><b>Put message</b> — JSON/XML editor, MQMD options, properties and drafts</figcaption></figure>
+<figure><a class="shot" href="screenshots/browse-light-mqmd.png"><img src="screenshots/browse-light-mqmd.png" alt="Light theme showing all 29 MQMD header fields with constant names" width="1600" height="980" loading="lazy" /></a><figcaption><b>Light theme &amp; MQMD</b> — all 29 MQMD fields with constant names</figcaption></figure>
+<figure><a class="shot" href="screenshots/connection.png"><img src="screenshots/connection.png" alt="Connection settings drawer with test result, keychain and TLS stores" width="1600" height="980" loading="lazy" /></a><figcaption><b>Connection</b> — test result, OS keychain and TLS settings</figcaption></figure>
+<figure><a class="shot" href="screenshots/purge.png"><img src="screenshots/purge.png" alt="Purge confirmation dialog on a PROD connection requiring the queue name" width="1600" height="980" loading="lazy" /></a><figcaption><b>Purge on PROD</b> — button stays disabled until the queue name matches</figcaption></figure>
+<figure><a class="shot" href="screenshots/error.png"><img src="screenshots/error.png" alt="Connection error card explaining MQRC 2538 with likely causes and retry" width="1600" height="980" loading="lazy" /></a><figcaption><b>Errors</b> — MQRC reason code, likely causes and automatic retry</figcaption></figure>
+</div>
+</div>
+</section>
+
+<section class="sec sec-alt" id="install">
+<div class="wrap">
+<p class="kicker">Install</p>
+<h2>Download, open, connect.</h2>
+<p class="body center">The IBM MQ client and a Java runtime are bundled, so there is nothing else to install. Connects over a client channel (SVRCONN) — the MQ REST API is not used.</p>
+<div class="dl">
+<a class="dl-card" href="https://github.com/sametakbal/mq-viewer/releases/latest"><span class="os">Windows</span><span class="pk">.msi · -setup.exe</span></a>
+<a class="dl-card" href="https://github.com/sametakbal/mq-viewer/releases/latest"><span class="os">macOS</span><span class="pk">.dmg</span></a>
+<a class="dl-card" href="https://github.com/sametakbal/mq-viewer/releases/latest"><span class="os">Linux</span><span class="pk">.deb · .rpm · .AppImage</span></a>
+</div>
+<p class="note">Upgrading from v1? An existing <code>connections.properties</code> file is imported on first start and passwords move to the OS keychain.</p>
+</div>
+</section>
+
+<section class="sec" id="architecture">
+<div class="wrap">
+<p class="kicker">Under the hood</p>
+<h2>Runs entirely on your machine.</h2>
+<div class="arch">
+<div class="arch-box"><span class="tag">Tauri · Rust</span><b>React UI</b><span>OS keychain, local JSON files in <code>~/.mq-viewer/</code>, file dialogs and sidecar supervision</span></div>
+<div class="arch-link" aria-hidden="true"><span>line-delimited JSON</span><i></i><span>stdin / stdout</span></div>
+<div class="arch-box"><span class="tag tag-o">Java 21 sidecar</span><b>IBM MQ allclient</b><span>MQI client connection (SVRCONN), PCF queue list &amp; clear, TLS and connection pool</span></div>
+</div>
+<div class="dev">
+<div>
+<h3>Build from source</h3>
+<p class="body">Requires Node 22+, Rust (stable) and JDK 21+. Maven isn't needed — use <code>sidecar/mvnw</code>.</p>
+</div>
+<pre class="code" role="region" aria-label="Build from source commands" tabindex="0"><code>npm install
+npm run sidecar      <span class="c"># sidecar jar + jlink runtime</span>
+npm run tauri dev    <span class="c"># start the app</span></code></pre>
+</div>
+</div>
+</section>
+
+<section class="support" id="support">
+<div class="wrap"><div class="support-in">
+<div>
+<h2>MQ Viewer saves you time?</h2>
+<p class="body">It's free and built in my spare time. If it helps your work, a coffee keeps new releases coming — and a star on GitHub helps others find it.</p>
+</div>
+<div class="support-cta">
+<a class="btn btn-coffee" href="https://buymeacoffee.com/sametakbal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"></path><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"></path><path d="M6 2v2"></path><path d="M10 2v2"></path><path d="M14 2v2"></path></svg>Buy me a coffee</a>
+<a class="btn btn-ghost" href="https://github.com/sametakbal/mq-viewer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9Z"></path></svg>Star on GitHub</a>
+</div>
+</div>
+</div>
+</section>
+</main>
+
+<footer class="foot">
+<div class="wrap foot-in">
+<a class="brand" href="#top"><img src="assets/logo.png" alt="" width="28" height="28" loading="lazy" /><span>MQ Viewer</span></a>
+<p>MIT licensed · built by <a href="https://github.com/sametakbal">Samet Akbal</a> · <a href="https://github.com/sametakbal/mq-viewer/issues">Report an issue</a> · <a href="https://buymeacoffee.com/sametakbal">Buy me a coffee</a></p>
+</div>
+</footer>
+</div>
+</body>
+</html>
