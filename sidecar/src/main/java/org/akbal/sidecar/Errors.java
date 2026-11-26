@@ -20,7 +20,8 @@ public final class Errors {
 
     /** Thrown by operations that want to attach extra context (for example a TLS chain). */
     public static final class OpException extends RuntimeException {
-        final MqError error;
+        /** Only ever read in-process (the exception is never serialized), so it need not be Serializable. */
+        final transient MqError error;
 
         public OpException(MqError error, Throwable cause) {
             super(error.message(), cause);
@@ -62,7 +63,8 @@ public final class Errors {
         String s;
         try {
             s = MQConstants.lookup(value, filter);
-        } catch (Throwable ignored) {
+        } catch (Exception | LinkageError ignored) {
+            // A bad filter or a constants class that fails to load: no name rather than a failed request.
             return null;
         }
         if (s == null || s.isBlank() || s.matches("-?\\d+")) {

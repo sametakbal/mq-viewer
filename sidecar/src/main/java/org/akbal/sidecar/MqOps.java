@@ -10,9 +10,12 @@ import com.ibm.mq.MQPutMessageOptions;
 import com.ibm.mq.MQQueue;
 import com.ibm.mq.MQQueueManager;
 import com.ibm.mq.constants.CMQC;
-import com.ibm.mq.constants.MQConstants;
+import com.ibm.mq.constants.CMQCFC;
+import com.ibm.mq.headers.MQDataException;
 import com.ibm.mq.headers.pcf.PCFMessage;
 
+import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -20,7 +23,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.GregorianCalendar;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -34,6 +36,8 @@ public final class MqOps {
     /** Upper bound for "detail" so a huge message can't exhaust the UI. */
     private static final int DETAIL_PAYLOAD_CAP = 8 * 1024 * 1024;
     private static final int PREVIEW_CHARS = 240;
+    private static final int MAX_MESSAGES = 10_000;
+    private static final String UNKNOWN = "Unknown";
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -50,7 +54,8 @@ public final class MqOps {
         pool.closeAll();
     }
 
-    public Object dispatch(String method, JsonNode p) throws Exception {
+    public Object dispatch(String method, JsonNode p)
+            throws MQException, MQDataException, IOException, GeneralSecurityException {
         return switch (method) {
             case "ping" -> Map.of("pong", true);
             case "test" -> test(config(p));
@@ -76,7 +81,7 @@ public final class MqOps {
                            long elapsedMs, String tlsProtocol, String tlsCipher, boolean pcf) {
     }
 
-    private QmgrInfo test(Config c) throws Exception {
+    private QmgrInfo test(Config c) throws MQException, GeneralSecurityException, IOException {
         long t0 = System.nanoTime();
         ConnectionPool.Handle h = pool.openDetached(c);
         try {
@@ -86,25 +91,25 @@ public final class MqOps {
         }
     }
 
-    private QmgrInfo connect(Config c) throws Exception {
+    private QmgrInfo connect(Config c) throws MQException, GeneralSecurityException, IOException {
         long t0 = System.nanoTime();
         ConnectionPool.Handle h = pool.connect(c);
         return info(h, (System.nanoTime() - t0) / 1_000_000);
     }
 
-    private QmgrInfo info(ConnectionPool.Handle h, long elapsed) throws Exception {
+    private QmgrInfo info(ConnectionPool.Handle h, long elapsed) throws MQException {
         String name = h.qmgr.getName().trim();
         int cmdLevel = h.qmgr.getCommandLevel();
         String version = null;
         String platform = null;
         if (h.pcf != null) {
             try {
-                PCFMessage req = new PCFMessage(MQConstants.MQCMD_INQUIRE_Q_MGR);
-                req.addParameter(MQConstants.MQIACF_Q_MGR_ATTRS, new int[]{MQConstants.MQIACF_ALL});
+                PCFMessage req = new PCFMessage(CMQCFC.MQCMD_INQUIRE_Q_MGR);
+                req.addParameter(CMQCFC.MQIACF_Q_MGR_ATTRS, new int[]{CMQCFC.MQIACF_ALL});
                 PCFMessage[] res = h.pcf.send(req);
                 if (res.length > 0) {
-                    version = formatVersion(str(res[0], MQConstants.MQCA_VERSION));
-                    Integer pl = integer(res[0], MQConstants.MQIA_PLATFORM);
+                    version = formatVersion(str(res[0], CMQC.MQCA_VERSION));
+                    Integer pl = integer(res[0], CMQC.MQIA_PLATFORM);
                     platform = pl == null ? null : Errors.lookup(pl, "MQPL_.*");
                 }
             } catch (Exception ignored) {
@@ -149,11 +154,11 @@ public final class MqOps {
     public record QueueList(String source, List<QueueInfo> queues) {
     }
 
-    private QueueList listQueues(ConnectionPool.Handle h, List<String> known) throws Exception {
+    private QueueList listQueues(ConnectionPool.Handle h, List<String> known) throws MQDataException, IOException {
         if (h.pcf != null) {
             try {
                 return new QueueList("pcf", inquireQueues(h));
-            } catch (Exception e) {
+            } catch (MQDataException e) {
                 // Connected to the command queue but not allowed to inquire: same as no PCF.
                 if (Errors.toError(e).code() != CMQC.MQRC_NOT_AUTHORIZED) {
                     throw e;
@@ -174,7 +179,7 @@ public final class MqOps {
     static QueueInfo probe(MQQueueManager qm, String name) {
         int inq = tryOpen(qm, name, CMQC.MQOO_INQUIRE);
         if (inq == CMQC.MQRC_UNKNOWN_OBJECT_NAME) {
-            return new QueueInfo(name, "Unknown", null, null, null, null, null, null, false, false,
+            return new QueueInfo(name, UNKNOWN, null, null, null, null, null, null, false, false,
                     new Access(false, false, false, false), "MQRC_UNKNOWN_OBJECT_NAME");
         }
         Access access = new Access(allowed(inq),
@@ -182,11 +187,11 @@ public final class MqOps {
                 allowed(tryOpen(qm, name, CMQC.MQOO_OUTPUT)),
                 allowed(tryOpen(qm, name, CMQC.MQOO_INPUT_AS_Q_DEF)));
         if (!access.any()) {
-            return new QueueInfo(name, "Unknown", null, null, null, null, null, null, false, false, access,
+            return new QueueInfo(name, UNKNOWN, null, null, null, null, null, null, false, false, access,
                     "MQRC_NOT_AUTHORIZED");
         }
         if (!access.inquire()) {
-            return new QueueInfo(name, "Unknown", null, null, null, null, null, null, false, false, access, null);
+            return new QueueInfo(name, UNKNOWN, null, null, null, null, null, null, false, false, access, null);
         }
         try {
             MQQueue q = qm.accessQueue(name, CMQC.MQOO_INQUIRE | CMQC.MQOO_FAIL_IF_QUIESCING);
@@ -199,7 +204,7 @@ public final class MqOps {
                 } else if (type == CMQC.MQQT_REMOTE) {
                     String rq = inquireString(q, CMQC.MQCA_REMOTE_Q_NAME, CMQC.MQ_Q_NAME_LENGTH);
                     String rqm = inquireString(q, CMQC.MQCA_REMOTE_Q_MGR_NAME, CMQC.MQ_Q_MGR_NAME_LENGTH);
-                    target = trim(rq) + (rqm == null || rqm.isEmpty() ? "" : " @ " + rqm);
+                    target = remoteTarget(rq, rqm);
                 }
                 return new QueueInfo(name, typeName(type),
                         local ? q.getCurrentDepth() : null,
@@ -214,7 +219,7 @@ public final class MqOps {
                 q.close();
             }
         } catch (MQException e) {
-            return new QueueInfo(name, "Unknown", null, null, null, null, null, null, false, false, access, null);
+            return new QueueInfo(name, UNKNOWN, null, null, null, null, null, null, false, false, access, null);
         }
     }
 
@@ -248,52 +253,68 @@ public final class MqOps {
             case CMQC.MQQT_REMOTE -> "Remote";
             case CMQC.MQQT_MODEL -> "Model";
             case CMQC.MQQT_CLUSTER -> "Cluster";
-            default -> "Unknown";
+            default -> UNKNOWN;
         };
     }
 
-    private List<QueueInfo> inquireQueues(ConnectionPool.Handle h) throws Exception {
-        PCFMessage req = new PCFMessage(MQConstants.MQCMD_INQUIRE_Q);
-        req.addParameter(MQConstants.MQCA_Q_NAME, "*");
-        req.addParameter(MQConstants.MQIA_Q_TYPE, MQConstants.MQQT_ALL);
-        req.addParameter(MQConstants.MQIACF_Q_ATTRS, new int[]{MQConstants.MQIACF_ALL});
+    private List<QueueInfo> inquireQueues(ConnectionPool.Handle h) throws MQDataException, IOException {
+        PCFMessage req = new PCFMessage(CMQCFC.MQCMD_INQUIRE_Q);
+        req.addParameter(CMQC.MQCA_Q_NAME, "*");
+        req.addParameter(CMQC.MQIA_Q_TYPE, CMQC.MQQT_ALL);
+        req.addParameter(CMQCFC.MQIACF_Q_ATTRS, new int[]{CMQCFC.MQIACF_ALL});
         PCFMessage[] res = h.pcf.send(req);
 
         List<QueueInfo> out = new ArrayList<>();
         for (PCFMessage m : res) {
-            String name = str(m, MQConstants.MQCA_Q_NAME);
-            if (name == null) {
-                continue;
+            QueueInfo q = pcfQueue(m);
+            if (q != null) {
+                out.add(q);
             }
-            Integer type = integer(m, MQConstants.MQIA_Q_TYPE);
-            Integer defType = integer(m, MQConstants.MQIA_DEFINITION_TYPE);
-            if (type != null && type == MQConstants.MQQT_LOCAL
-                    && defType != null && defType == MQConstants.MQQDT_TEMPORARY_DYNAMIC) {
-                // Reply queues of PCF agents (ours included) — not something to browse.
-                continue;
-            }
-            String typeName = type == null ? "Unknown" : typeName(type);
-            String target = null;
-            if ("Alias".equals(typeName)) {
-                target = str(m, MQConstants.MQCA_BASE_OBJECT_NAME);
-            } else if ("Remote".equals(typeName)) {
-                String rq = str(m, MQConstants.MQCA_REMOTE_Q_NAME);
-                String rqm = str(m, MQConstants.MQCA_REMOTE_Q_MGR_NAME);
-                target = (rq == null ? "" : rq) + (rqm == null || rqm.isEmpty() ? "" : " @ " + rqm);
-            }
-            Integer getInh = integer(m, MQConstants.MQIA_INHIBIT_GET);
-            Integer putInh = integer(m, MQConstants.MQIA_INHIBIT_PUT);
-            boolean local = "Local".equals(typeName);
-            out.add(new QueueInfo(name, typeName,
-                    local ? integer(m, MQConstants.MQIA_CURRENT_Q_DEPTH) : null,
-                    local || "Model".equals(typeName) ? integer(m, MQConstants.MQIA_MAX_Q_DEPTH) : null,
-                    local ? integer(m, MQConstants.MQIA_OPEN_INPUT_COUNT) : null,
-                    local ? integer(m, MQConstants.MQIA_OPEN_OUTPUT_COUNT) : null,
-                    target, str(m, MQConstants.MQCA_Q_DESC),
-                    getInh != null && getInh == MQConstants.MQQA_GET_INHIBITED,
-                    putInh != null && putInh == MQConstants.MQQA_PUT_INHIBITED, null, null));
         }
         return out;
+    }
+
+    /** One queue of an INQUIRE Q response; null for a response without a name or a temporary dynamic queue. */
+    private static QueueInfo pcfQueue(PCFMessage m) {
+        String name = str(m, CMQC.MQCA_Q_NAME);
+        Integer type = integer(m, CMQC.MQIA_Q_TYPE);
+        if (name == null || isTemporaryDynamic(m, type)) {
+            return null;
+        }
+        String typeName = type == null ? UNKNOWN : typeName(type);
+        boolean local = "Local".equals(typeName);
+        return new QueueInfo(name, typeName,
+                local ? integer(m, CMQC.MQIA_CURRENT_Q_DEPTH) : null,
+                local || "Model".equals(typeName) ? integer(m, CMQC.MQIA_MAX_Q_DEPTH) : null,
+                local ? integer(m, CMQC.MQIA_OPEN_INPUT_COUNT) : null,
+                local ? integer(m, CMQC.MQIA_OPEN_OUTPUT_COUNT) : null,
+                pcfTarget(m, typeName), str(m, CMQC.MQCA_Q_DESC),
+                is(integer(m, CMQC.MQIA_INHIBIT_GET), CMQC.MQQA_GET_INHIBITED),
+                is(integer(m, CMQC.MQIA_INHIBIT_PUT), CMQC.MQQA_PUT_INHIBITED), null, null);
+    }
+
+    /** Reply queues of PCF agents (ours included) — not something to browse. */
+    private static boolean isTemporaryDynamic(PCFMessage m, Integer type) {
+        return is(type, CMQC.MQQT_LOCAL) && is(integer(m, CMQC.MQIA_DEFINITION_TYPE), CMQC.MQQDT_TEMPORARY_DYNAMIC);
+    }
+
+    /** What an alias or remote queue points at, as "QUEUE" or "QUEUE @ QMGR"; null for other types. */
+    private static String pcfTarget(PCFMessage m, String typeName) {
+        if ("Alias".equals(typeName)) {
+            return str(m, CMQC.MQCA_BASE_OBJECT_NAME);
+        }
+        if ("Remote".equals(typeName)) {
+            return remoteTarget(str(m, CMQC.MQCA_REMOTE_Q_NAME), str(m, CMQC.MQCA_REMOTE_Q_MGR_NAME));
+        }
+        return null;
+    }
+
+    private static String remoteTarget(String queue, String qmgr) {
+        return trim(queue) + (qmgr == null || qmgr.isEmpty() ? "" : " @ " + qmgr);
+    }
+
+    private static boolean is(Integer value, int expected) {
+        return value != null && value == expected;
     }
 
     // ── browse / detail ─────────────────────────────────────────────────────
@@ -314,8 +335,8 @@ public final class MqOps {
                                boolean more, String browsedAt) {
     }
 
-    private BrowseResult browse(MQQueueManager qm, String queueName, int offset, int limit) throws Exception {
-        limit = Math.max(1, Math.min(limit, 5000));
+    private BrowseResult browse(MQQueueManager qm, String queueName, int offset, int limit) throws MQException, IOException {
+        limit = Math.clamp(limit, 1, 5000);
         MQQueue q = qm.accessQueue(queueName, CMQC.MQOO_BROWSE | CMQC.MQOO_FAIL_IF_QUIESCING);
         int depth = -1;
         int maxDepth = -1;
@@ -336,26 +357,18 @@ public final class MqOps {
             MQGetMessageOptions gmo = browseOptions(CMQC.MQGMO_BROWSE_FIRST);
             int seq = 0;
             boolean more = false;
-            while (true) {
-                MQMessage msg = new MQMessage();
-                try {
-                    q.get(msg, gmo);
-                } catch (MQException e) {
-                    if (e.reasonCode == CMQC.MQRC_NO_MSG_AVAILABLE) {
+            MQMessage msg = browseNext(q, gmo);
+            while (msg != null) {
+                seq++;
+                if (seq > offset) {
+                    if (out.size() == limit) {
+                        more = true;
                         break;
                     }
-                    throw e;
+                    out.add(toMessage(msg, seq, ROW_PAYLOAD_CAP));
                 }
                 gmo.options = browseOptions(CMQC.MQGMO_BROWSE_NEXT).options;
-                seq++;
-                if (seq <= offset) {
-                    continue;
-                }
-                if (out.size() == limit) {
-                    more = true;
-                    break;
-                }
-                out.add(toMessage(msg, seq, ROW_PAYLOAD_CAP));
+                msg = browseNext(q, gmo);
             }
             return new BrowseResult(queueName, depth, maxDepth, offset, out, more, Instant.now().toString());
         } finally {
@@ -363,7 +376,21 @@ public final class MqOps {
         }
     }
 
-    private Message detail(MQQueueManager qm, String queueName, String msgId) throws Exception {
+    /** The next message under the browse cursor, or null at the end of the queue. */
+    private static MQMessage browseNext(MQQueue q, MQGetMessageOptions gmo) throws MQException {
+        MQMessage msg = new MQMessage();
+        try {
+            q.get(msg, gmo);
+            return msg;
+        } catch (MQException e) {
+            if (e.reasonCode == CMQC.MQRC_NO_MSG_AVAILABLE) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    private Message detail(MQQueueManager qm, String queueName, String msgId) throws MQException, IOException {
         MQQueue q = qm.accessQueue(queueName, CMQC.MQOO_BROWSE | CMQC.MQOO_FAIL_IF_QUIESCING);
         try {
             MQMessage msg = new MQMessage();
@@ -384,7 +411,7 @@ public final class MqOps {
         return gmo;
     }
 
-    static Message toMessage(MQMessage m, int seq, int cap) throws Exception {
+    static Message toMessage(MQMessage m, int seq, int cap) throws IOException {
         int size = m.getTotalMessageLength();
         byte[] data = new byte[m.getDataLength()];
         m.readFully(data);
@@ -393,7 +420,10 @@ public final class MqOps {
 
         // Decode the whole body for kind detection; a cut-off JSON document would not parse.
         String full = Payloads.decodeText(data, m.characterSet);
-        String text = full == null ? null : truncated ? full.substring(0, Math.min(full.length(), cap)) : full;
+        String text = full;
+        if (full != null && truncated) {
+            text = full.substring(0, Math.min(full.length(), cap));
+        }
         String kind = Payloads.kind(full);
 
         return new Message(seq, Payloads.hex(m.messageId), Payloads.hex(m.correlationId), putTime(m),
@@ -404,8 +434,7 @@ public final class MqOps {
     }
 
     private static String putTime(MQMessage m) {
-        GregorianCalendar c = m.putDateTime;
-        return c == null ? null : c.toInstant().toString();
+        return m.putDateTime == null ? null : m.putDateTime.toInstant().toString();
     }
 
     static List<MqmdField> mqmd(MQMessage m) {
@@ -514,21 +543,10 @@ public final class MqOps {
     public record PutResult(int count, List<String> msgIds, long elapsedMs) {
     }
 
-    private PutResult put(MQQueueManager qm, String queueName, JsonNode p) throws Exception {
+    private PutResult put(MQQueueManager qm, String queueName, JsonNode p) throws MQException, IOException {
         JsonNode md = p.path("mqmd");
         int ccsid = md.path("ccsid").asInt(1208);
-        // "bodies" carries one rendered body per message (templated puts); otherwise one body is sent count times.
-        List<byte[]> bodies = new ArrayList<>();
-        for (JsonNode b : p.path("bodies")) {
-            if (bodies.size() == 10_000) {
-                break;
-            }
-            bodies.add(b.asText("").getBytes(Payloads.charset(ccsid)));
-        }
-        int count = bodies.isEmpty() ? Math.max(1, Math.min(p.path("count").asInt(1), 10_000)) : bodies.size();
-        byte[] body = p.hasNonNull("bodyBase64")
-                ? Base64.getDecoder().decode(p.get("bodyBase64").asText())
-                : p.path("body").asText("").getBytes(Payloads.charset(ccsid));
+        List<byte[]> bodies = bodies(p, ccsid);
         List<PropIn> props = new ArrayList<>();
         for (JsonNode n : p.path("properties")) {
             props.add(MAPPER.treeToValue(n, PropIn.class));
@@ -538,46 +556,79 @@ public final class MqOps {
         List<String> ids = new ArrayList<>();
         long t0 = System.nanoTime();
         try {
-            for (int i = 0; i < count; i++) {
-                MQMessage m = new MQMessage();
-                m.format = Payloads.format(md.path("format").asText("MQSTR"));
-                m.characterSet = ccsid;
-                m.priority = md.path("priority").asInt(CMQC.MQPRI_PRIORITY_AS_Q_DEF);
-                m.persistence = switch (md.path("persistence").asText("Q")) {
-                    case "P" -> CMQC.MQPER_PERSISTENT;
-                    case "NP" -> CMQC.MQPER_NOT_PERSISTENT;
-                    default -> CMQC.MQPER_PERSISTENCE_AS_Q_DEF;
-                };
-                m.expiry = md.hasNonNull("expiry") ? md.get("expiry").asInt() : CMQC.MQEI_UNLIMITED;
-                String replyQ = md.path("replyToQ").asText("");
-                if (!replyQ.isBlank()) {
-                    m.replyToQueueName = replyQ;
-                    m.replyToQueueManagerName = md.path("replyToQmgr").asText("");
-                    m.messageType = CMQC.MQMT_REQUEST;
-                }
-                String correl = md.path("correlId").asText("");
-                if (!correl.isBlank()) {
-                    m.correlationId = Payloads.idBytes(correl);
-                }
-                String msgId = md.path("msgId").asText("");
-                MQPutMessageOptions pmo = new MQPutMessageOptions();
-                pmo.options = CMQC.MQPMO_NO_SYNCPOINT | CMQC.MQPMO_FAIL_IF_QUIESCING;
-                if (msgId.isBlank()) {
-                    pmo.options |= CMQC.MQPMO_NEW_MSG_ID;
-                } else {
-                    m.messageId = Payloads.idBytes(msgId);
-                }
+            for (byte[] body : bodies) {
+                MQMessage m = newMessage(md, ccsid);
                 for (PropIn pr : props) {
                     setProperty(m, pr);
                 }
-                m.write(bodies.isEmpty() ? body : bodies.get(i));
-                q.put(m, pmo);
+                m.write(body);
+                q.put(m, putOptions(md, m));
                 ids.add(Payloads.hex(m.messageId));
             }
         } finally {
             q.close();
         }
-        return new PutResult(count, ids, (System.nanoTime() - t0) / 1_000_000);
+        return new PutResult(bodies.size(), ids, (System.nanoTime() - t0) / 1_000_000);
+    }
+
+    /**
+     * The body of every message to put: "bodies" carries one rendered body per message (templated puts);
+     * otherwise the one body (text or base64) is sent "count" times.
+     */
+    private static List<byte[]> bodies(JsonNode p, int ccsid) {
+        List<byte[]> bodies = new ArrayList<>();
+        for (JsonNode b : p.path("bodies")) {
+            if (bodies.size() == MAX_MESSAGES) {
+                break;
+            }
+            bodies.add(b.asText("").getBytes(Payloads.charset(ccsid)));
+        }
+        if (!bodies.isEmpty()) {
+            return bodies;
+        }
+        byte[] body = p.hasNonNull("bodyBase64")
+                ? Base64.getDecoder().decode(p.get("bodyBase64").asText())
+                : p.path("body").asText("").getBytes(Payloads.charset(ccsid));
+        return Collections.nCopies(Math.clamp(p.path("count").asInt(1), 1, MAX_MESSAGES), body);
+    }
+
+    /** A message with the MQMD fields from the Put dialog; MsgId is set here only when one was typed. */
+    private static MQMessage newMessage(JsonNode md, int ccsid) {
+        MQMessage m = new MQMessage();
+        m.format = Payloads.format(md.path("format").asText("MQSTR"));
+        m.characterSet = ccsid;
+        m.priority = md.path("priority").asInt(CMQC.MQPRI_PRIORITY_AS_Q_DEF);
+        m.persistence = switch (md.path("persistence").asText("Q")) {
+            case "P" -> CMQC.MQPER_PERSISTENT;
+            case "NP" -> CMQC.MQPER_NOT_PERSISTENT;
+            default -> CMQC.MQPER_PERSISTENCE_AS_Q_DEF;
+        };
+        m.expiry = md.hasNonNull("expiry") ? md.get("expiry").asInt() : CMQC.MQEI_UNLIMITED;
+        String replyQ = md.path("replyToQ").asText("");
+        if (!replyQ.isBlank()) {
+            m.replyToQueueName = replyQ;
+            m.replyToQueueManagerName = md.path("replyToQmgr").asText("");
+            m.messageType = CMQC.MQMT_REQUEST;
+        }
+        String correl = md.path("correlId").asText("");
+        if (!correl.isBlank()) {
+            m.correlationId = Payloads.idBytes(correl);
+        }
+        String msgId = md.path("msgId").asText("");
+        if (!msgId.isBlank()) {
+            m.messageId = Payloads.idBytes(msgId);
+        }
+        return m;
+    }
+
+    /** Outside syncpoint; the queue manager makes a new MsgId unless the message already has one from the dialog. */
+    private static MQPutMessageOptions putOptions(JsonNode md, MQMessage m) {
+        MQPutMessageOptions pmo = new MQPutMessageOptions();
+        pmo.options = CMQC.MQPMO_NO_SYNCPOINT | CMQC.MQPMO_FAIL_IF_QUIESCING;
+        if (md.path("msgId").asText("").isBlank()) {
+            pmo.options |= CMQC.MQPMO_NEW_MSG_ID;
+        }
+        return pmo;
     }
 
     private static void setProperty(MQMessage m, PropIn p) throws MQException {
@@ -603,7 +654,7 @@ public final class MqOps {
     public record DeleteResult(int deleted, List<String> notFound, int depth) {
     }
 
-    private DeleteResult delete(MQQueueManager qm, String queueName, List<String> msgIds) throws Exception {
+    private DeleteResult delete(MQQueueManager qm, String queueName, List<String> msgIds) throws MQException {
         MQQueue q = qm.accessQueue(queueName, CMQC.MQOO_INPUT_AS_Q_DEF | CMQC.MQOO_INQUIRE | CMQC.MQOO_FAIL_IF_QUIESCING);
         int deleted = 0;
         List<String> notFound = new ArrayList<>();
@@ -641,7 +692,7 @@ public final class MqOps {
     public record PurgeResult(int removed, String method) {
     }
 
-    private PurgeResult purge(ConnectionPool.Handle h, String queueName) throws Exception {
+    private PurgeResult purge(ConnectionPool.Handle h, String queueName) throws MQException {
         int before = -1;
         try {
             MQQueue iq = h.qmgr.accessQueue(queueName, CMQC.MQOO_INQUIRE | CMQC.MQOO_FAIL_IF_QUIESCING);
@@ -651,12 +702,13 @@ public final class MqOps {
                 iq.close();
             }
         } catch (MQException ignored) {
+            // No +inq authority: the count of removed messages is reported as unknown.
         }
 
         if (h.pcf != null) {
             try {
-                PCFMessage req = new PCFMessage(MQConstants.MQCMD_CLEAR_Q);
-                req.addParameter(MQConstants.MQCA_Q_NAME, queueName);
+                PCFMessage req = new PCFMessage(CMQCFC.MQCMD_CLEAR_Q);
+                req.addParameter(CMQC.MQCA_Q_NAME, queueName);
                 h.pcf.send(req);
                 return new PurgeResult(before, "CLEAR QLOCAL");
             } catch (Exception e) {
@@ -696,7 +748,7 @@ public final class MqOps {
 
     // ── helpers ─────────────────────────────────────────────────────────────
 
-    private static Config config(JsonNode p) throws Exception {
+    private static Config config(JsonNode p) throws IOException {
         Config c = MAPPER.treeToValue(p.path("conn"), Config.class);
         if (c == null || c.id() == null || c.host() == null) {
             throw Errors.invalid("conn with id and host is required");

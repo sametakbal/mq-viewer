@@ -41,6 +41,8 @@ export interface Filters {
 export type DetailTab = "payload" | "mqmd" | "props";
 export type PayloadView = "text" | "json" | "xml" | "hex";
 
+export type BrowseMode = "reset" | "more" | "poll";
+
 export interface BrowseState {
   loading: boolean;
   loadingMore: boolean;
@@ -145,7 +147,7 @@ interface AppState {
   /** Closes several tabs at once; an active tab that closes hands over to the nearest survivor on its right, else its left. */
   closeTabs: (tabIds: string[]) => void;
 
-  refreshBrowse: (tabId: string, mode?: "reset" | "more" | "poll") => Promise<void>;
+  refreshBrowse: (tabId: string, mode?: BrowseMode) => Promise<void>;
   patchBrowse: (tabId: string, patch: Partial<BrowseState> | ((b: BrowseState) => Partial<BrowseState>)) => void;
   replaceMessage: (tabId: string, m: Message) => void;
 
@@ -164,6 +166,35 @@ export const useApp = create<AppState>((set, get) => {
     set((s) => ({ status: { ...s.status, [id]: { ...(s.status[id] ?? { state: "disconnected", attempt: 0 }), ...patch } } }));
 
   const persistConnections = (connections: Connection[]) => store.write("connections", { version: 1, connections });
+
+  /** A failed browse: polling gives up quietly after three in a row, other modes show the error in the grid. */
+  const browseFailed = (tabId: string, queue: string, mode: BrowseMode, err: MqError) => {
+    if (mode !== "poll") {
+      get().patchBrowse(tabId, { loading: false, loadingMore: false, error: err });
+      return;
+    }
+    const pollErrors = (get().browse[tabId]?.pollErrors ?? 0) + 1;
+    if (pollErrors < 3) {
+      get().patchBrowse(tabId, { pollErrors });
+      return;
+    }
+    get().patchBrowse(tabId, { pollErrors: 0, auto: false });
+    get().showToast({ tone: "err", title: "Auto-refresh stopped", sub: `${queue} · ${err.name} after 3 failed refreshes` });
+  };
+
+  /** Keeps the queue list in step with what browsing just saw: a queue opened by name, and its depth. */
+  const syncBrowsedQueue = async (connId: string, queue: string, depth: number) => {
+    // Without PCF the list only holds known queues: remember one that was opened by name.
+    const st = get().status[connId];
+    if (st?.queuesSource === "probe" && !st.queues?.some((q) => q.name === queue)) {
+      await rememberQueue(connId, queue);
+      void get().loadQueues(connId);
+    }
+    const queues = get().status[connId]?.queues;
+    if (queues && depth >= 0 && queues.some((q) => q.name === queue && q.depth !== depth)) {
+      setStatus(connId, { queues: queues.map((q) => (q.name === queue ? { ...q, depth } : q)) });
+    }
+  };
 
   return {
     ready: false,
@@ -193,7 +224,7 @@ export const useApp = create<AppState>((set, get) => {
         }
       }
       set({
-        ready: true, connections, settings: { ...DEFAULT_SETTINGS, ...(settings ?? {}) }, templates: templates?.templates ?? [],
+        ready: true, connections, settings: { ...DEFAULT_SETTINGS, ...settings }, templates: templates?.templates ?? [],
         focusConn: connections[0]?.id ?? null,
       });
     },
@@ -250,7 +281,7 @@ export const useApp = create<AppState>((set, get) => {
       const list = [...get().connections];
       let added = 0;
       for (const raw of incoming) {
-        const c: Connection = { ...newConnection(), ...raw, tls: { ...newConnection().tls, ...(raw.tls ?? {}) } };
+        const c: Connection = { ...newConnection(), ...raw, tls: { ...newConnection().tls, ...raw.tls } };
         const i = list.findIndex((x) => x.id === c.id || x.name === c.name);
         if (i >= 0) list[i] = { ...c, id: list[i].id };
         else {
@@ -406,46 +437,11 @@ export const useApp = create<AppState>((set, get) => {
         res = await api.browse(tab.connId, tab.queue, offset, count);
       } catch (e) {
         const err = "code" in (e as object) && "name" in (e as object) ? (e as MqError) : asMqError(e);
-        if (mode === "poll") {
-          const pollErrors = (get().browse[tabId]?.pollErrors ?? 0) + 1;
-          get().patchBrowse(tabId, pollErrors >= 3 ? { pollErrors: 0, auto: false } : { pollErrors });
-          if (pollErrors >= 3) {
-            get().showToast({ tone: "err", title: "Auto-refresh stopped", sub: `${tab.queue} · ${err.name} after 3 failed refreshes` });
-          }
-        } else {
-          get().patchBrowse(tabId, { loading: false, loadingMore: false, error: err });
-        }
+        browseFailed(tabId, tab.queue, mode, err);
         return;
       }
-
-      // Without PCF the list only holds known queues: remember one that was opened by name.
-      const st = get().status[tab.connId];
-      if (st?.queuesSource === "probe" && !st.queues?.some((q) => q.name === tab.queue)) {
-        await rememberQueue(tab.connId, tab.queue);
-        void get().loadQueues(tab.connId);
-      }
-
-      // Keep the sidebar/queue list depth in step with what browsing just saw.
-      const queues = get().status[tab.connId]?.queues;
-      if (queues && res.depth >= 0 && queues.some((q) => q.name === tab.queue && q.depth !== res.depth)) {
-        setStatus(tab.connId, { queues: queues.map((q) => (q.name === tab.queue ? { ...q, depth: res.depth } : q)) });
-      }
-
-      get().patchBrowse(tabId, (cur) => {
-        const messages = mode === "more" ? [...cur.messages, ...res.messages] : res.messages;
-        const ids = new Set(messages.map((m) => m.msgId));
-        const before = new Set(cur.messages.map((m) => m.msgId));
-        const fresh: Record<string, true> = {};
-        if (mode === "poll") for (const m of res.messages) if (!before.has(m.msgId)) fresh[m.msgId] = true;
-        const checked: Record<string, true> = {};
-        for (const k of Object.keys(cur.checked)) if (ids.has(k)) checked[k] = true;
-        let selected = cur.selected && ids.has(cur.selected) ? cur.selected : null;
-        if (!selected && mode === "reset") selected = messages[0]?.msgId ?? null;
-        return {
-          loading: false, loadingMore: false, error: undefined, messages, more: res.more, depth: res.depth,
-          maxDepth: res.maxDepth, browsedAt: new Date(), checked, fresh, selected, pollErrors: 0,
-        };
-      });
+      await syncBrowsedQueue(tab.connId, tab.queue, res.depth);
+      get().patchBrowse(tabId, (cur) => mergeBrowse(cur, res, mode));
     },
 
     patchBrowse(tabId, patch) {
@@ -504,6 +500,23 @@ async function forgetSecrets(id: string) {
   ]).catch(() => undefined);
 }
 
+/** The grid after a fetch: rows that are new to a poll are marked, ticks and the selection stay while their message does. */
+function mergeBrowse(cur: BrowseState, res: BrowseResult, mode: BrowseMode): Partial<BrowseState> {
+  const messages = mode === "more" ? [...cur.messages, ...res.messages] : res.messages;
+  const ids = new Set(messages.map((m) => m.msgId));
+  const before = new Set(cur.messages.map((m) => m.msgId));
+  const fresh: Record<string, true> = {};
+  if (mode === "poll") for (const m of res.messages) if (!before.has(m.msgId)) fresh[m.msgId] = true;
+  const checked: Record<string, true> = {};
+  for (const k of Object.keys(cur.checked)) if (ids.has(k)) checked[k] = true;
+  let selected = cur.selected && ids.has(cur.selected) ? cur.selected : null;
+  if (!selected && mode === "reset") selected = messages[0]?.msgId ?? null;
+  return {
+    loading: false, loadingMore: false, error: undefined, messages, more: res.more, depth: res.depth,
+    maxDepth: res.maxDepth, browsedAt: new Date(), checked, fresh, selected, pollErrors: 0,
+  };
+}
+
 /** v1 stored `connection.N.field=value` lines in ~/.mq-viewer/connections.properties. */
 async function importLegacy(text: string): Promise<Connection[]> {
   const byIndex = new Map<string, Record<string, string>>();
@@ -517,8 +530,7 @@ async function importLegacy(text: string): Promise<Connection[]> {
     rec[m[2]] = line.slice(eq + 1).trim();
     byIndex.set(m[1], rec);
   }
-  const out: Connection[] = [];
-  for (const r of byIndex.values()) {
+  const imported = [...byIndex.values()].map((r) => {
     const c = newConnection();
     c.name = r.name || `${r.host}:${r.port}/${r.queueManager}`;
     c.host = r.host || c.host;
@@ -528,10 +540,11 @@ async function importLegacy(text: string): Promise<Connection[]> {
     c.user = r.username || "";
     c.defaultQueue = r.queueName || undefined;
     c.folder = "Imported";
-    if (r.password) await secrets.set(secretKey.password(c.id), r.password).catch(() => undefined);
-    out.push(c);
-  }
-  return out;
+    return { c, password: r.password };
+  });
+  await Promise.all(imported.map(({ c, password }) =>
+    password ? secrets.set(secretKey.password(c.id), password).catch(() => undefined) : undefined));
+  return imported.map(({ c }) => c);
 }
 
 /** Selectors used in several components. */

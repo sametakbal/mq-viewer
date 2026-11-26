@@ -12,9 +12,14 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
   return invoke<T>(cmd, args);
 }
 
+const describeError = (err: MqError) => {
+  const code = err.code ? ` (${err.code})` : "";
+  return `${err.name}${code}: ${err.message}`;
+};
+
 export class MqCallError extends Error {
   constructor(public readonly err: MqError) {
-    super(`${err.name}${err.code ? ` (${err.code})` : ""}: ${err.message}`);
+    super(describeError(err));
   }
 }
 

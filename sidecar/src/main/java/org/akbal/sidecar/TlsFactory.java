@@ -17,6 +17,7 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.Principal;
 import java.security.PrivateKey;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Builds the SSLSocketFactory for a client channel from a keystore/truststore (JKS or PKCS#12),
@@ -35,40 +37,58 @@ public final class TlsFactory {
 
     /** Keeps what the handshake revealed so it can be reported on success or failure. */
     public static final class Session {
-        volatile List<X509Certificate> serverChain = List.of();
+        final AtomicReference<List<X509Certificate>> serverChain = new AtomicReference<>(List.of());
         volatile String protocol;
         volatile String cipher;
         volatile boolean trusted;
         KeyStore trustStore;
     }
 
+    private static final String TRUSTED = "Trusted";
+    private static final String IN_TRUSTSTORE = "In truststore";
+
     private TlsFactory() {
     }
 
-    public static SSLSocketFactory create(Config.Tls tls, Session session) throws Exception {
-        KeyManager[] keyManagers = null;
-        if (notBlank(tls.keystore())) {
-            KeyStore ks = load(tls.keystore(), tls.keystorePassword());
-            KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-            kmf.init(ks, chars(tls.keystorePassword()));
-            keyManagers = kmf.getKeyManagers();
-            if (notBlank(tls.certLabel())) {
-                for (int i = 0; i < keyManagers.length; i++) {
-                    if (keyManagers[i] instanceof X509ExtendedKeyManager km) {
-                        keyManagers[i] = new LabelKeyManager(km, tls.certLabel());
-                    }
+    public static SSLSocketFactory create(Config.Tls tls, Session session) throws GeneralSecurityException, IOException {
+        KeyStore trustStore = trustStore(tls);
+        session.trustStore = trustStore;
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        // No keystore: null lets the JDK use its default key managers.
+        KeyManager[] keyManagers = notBlank(tls.keystore()) ? keyManagers(tls) : null;
+        ctx.init(keyManagers, new TrustManager[]{new RecordingTrustManager(trustManager(trustStore), session)}, null);
+        return new RecordingSocketFactory(ctx.getSocketFactory(), session);
+    }
+
+    /** Client certificates from the keystore, picked by label when one is given. */
+    private static KeyManager[] keyManagers(Config.Tls tls) throws GeneralSecurityException, IOException {
+        KeyStore ks = load(tls.keystore(), tls.keystorePassword());
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(ks, chars(tls.keystorePassword()));
+        KeyManager[] keyManagers = kmf.getKeyManagers();
+        if (notBlank(tls.certLabel())) {
+            for (int i = 0; i < keyManagers.length; i++) {
+                if (keyManagers[i] instanceof X509ExtendedKeyManager km) {
+                    keyManagers[i] = new LabelKeyManager(km, tls.certLabel());
                 }
             }
         }
+        return keyManagers;
+    }
 
-        KeyStore trustStore = null;
+    /** The truststore, else the keystore, else null for the JDK's default CAs. */
+    private static KeyStore trustStore(Config.Tls tls) throws GeneralSecurityException, IOException {
         if (notBlank(tls.truststore())) {
-            trustStore = load(tls.truststore(), tls.truststorePassword());
-        } else if (notBlank(tls.keystore())) {
-            // Like the MQ C client's .kdb, a single keystore commonly holds the CA chain too.
-            trustStore = load(tls.keystore(), tls.keystorePassword());
+            return load(tls.truststore(), tls.truststorePassword());
         }
-        session.trustStore = trustStore;
+        if (notBlank(tls.keystore())) {
+            // Like the MQ C client's .kdb, a single keystore commonly holds the CA chain too.
+            return load(tls.keystore(), tls.keystorePassword());
+        }
+        return null;
+    }
+
+    private static X509TrustManager trustManager(KeyStore trustStore) throws GeneralSecurityException {
         TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         tmf.init(trustStore);
         X509TrustManager delegate = null;
@@ -80,13 +100,10 @@ public final class TlsFactory {
         if (delegate == null) {
             throw new IllegalStateException("No X509TrustManager available");
         }
-
-        SSLContext ctx = SSLContext.getInstance("TLS");
-        ctx.init(keyManagers, new TrustManager[]{new RecordingTrustManager(delegate, session)}, null);
-        return new RecordingSocketFactory(ctx.getSocketFactory(), session);
+        return delegate;
     }
 
-    public static KeyStore load(String file, String password) throws Exception {
+    public static KeyStore load(String file, String password) throws GeneralSecurityException, IOException {
         Path path = Path.of(expandHome(file));
         String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
         String type = name.endsWith(".jks") ? "JKS" : "PKCS12";
@@ -108,31 +125,46 @@ public final class TlsFactory {
 
     /** Describes the presented chain for the UI: Server / Intermediate / Root with a trust verdict each. */
     public static List<Errors.CertInfo> describe(Session session) {
-        List<X509Certificate> chain = session.serverChain;
+        List<X509Certificate> chain = session.serverChain.get();
         List<Errors.CertInfo> out = new ArrayList<>();
         for (int i = 0; i < chain.size(); i++) {
             X509Certificate c = chain.get(i);
-            boolean selfSigned = c.getSubjectX500Principal().equals(c.getIssuerX500Principal());
-            String role = i == 0 ? "Server" : selfSigned ? "Root" : "Intermediate";
-            String status;
-            if (i == 0) {
-                status = session.trusted ? "Trusted" : "Received";
-            } else {
-                status = inTrustStore(session.trustStore, c) ? "In truststore" : session.trusted ? "Trusted" : "Not in truststore";
-            }
-            out.add(new Errors.CertInfo(role, c.getSubjectX500Principal().getName(), c.getIssuerX500Principal().getName(), status));
+            out.add(new Errors.CertInfo(role(i, c), c.getSubjectX500Principal().getName(),
+                    c.getIssuerX500Principal().getName(), status(session, i, c)));
         }
         // Add the issuer the server did not send, so a missing root shows up in the list.
-        if (!chain.isEmpty()) {
-            X509Certificate last = chain.get(chain.size() - 1);
-            if (!last.getSubjectX500Principal().equals(last.getIssuerX500Principal())) {
-                String issuer = last.getIssuerX500Principal().getName();
-                boolean known = issuerInTrustStore(session.trustStore, issuer);
-                out.add(new Errors.CertInfo(chain.size() == 1 ? "Issuer" : "Root", issuer, issuer,
-                        known ? "In truststore" : session.trusted ? "Trusted" : "Not verified"));
-            }
+        if (!chain.isEmpty() && !selfSigned(chain.get(chain.size() - 1))) {
+            String issuer = chain.get(chain.size() - 1).getIssuerX500Principal().getName();
+            String status = verdict(session, issuerInTrustStore(session.trustStore, issuer), "Not verified");
+            out.add(new Errors.CertInfo(chain.size() == 1 ? "Issuer" : "Root", issuer, issuer, status));
         }
         return out;
+    }
+
+    private static boolean selfSigned(X509Certificate c) {
+        return c.getSubjectX500Principal().equals(c.getIssuerX500Principal());
+    }
+
+    private static String role(int index, X509Certificate c) {
+        if (index == 0) {
+            return "Server";
+        }
+        return selfSigned(c) ? "Root" : "Intermediate";
+    }
+
+    private static String status(Session session, int index, X509Certificate c) {
+        if (index == 0) {
+            return session.trusted ? TRUSTED : "Received";
+        }
+        return verdict(session, inTrustStore(session.trustStore, c), "Not in truststore");
+    }
+
+    /** In the truststore; else trusted when the handshake passed anyway; else the given untrusted wording. */
+    private static String verdict(Session session, boolean inTrustStore, String untrusted) {
+        if (inTrustStore) {
+            return IN_TRUSTSTORE;
+        }
+        return session.trusted ? TRUSTED : untrusted;
     }
 
     private static boolean inTrustStore(KeyStore ts, X509Certificate cert) {
@@ -158,6 +190,7 @@ public final class TlsFactory {
                 }
             }
         } catch (Exception ignored) {
+            // An unreadable truststore entry: treat the issuer as unknown.
         }
         return false;
     }
@@ -193,7 +226,7 @@ public final class TlsFactory {
 
         @Override
         public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-            session.serverChain = List.of(chain);
+            session.serverChain.set(List.of(chain));
             session.trusted = false;
             delegate.checkServerTrusted(chain, authType);
             session.trusted = true;

@@ -97,68 +97,93 @@ export const FUNCTIONS: Record<string, Fn> = {
 
 export const hasTemplate = (text: string) => text.includes("{{");
 
+type Cursor = { text: string; i: number; lineEnd: number };
+type Problem = { error: string };
+
+const skipWs = (c: Cursor) => {
+  while (c.i < c.lineEnd && (c.text[c.i] === " " || c.text[c.i] === "\t")) c.i++;
+};
+
+/** One argument at the cursor: a number or a quoted string (backslash escapes the next character). */
+function parseArg(c: Cursor, name: string): Arg | Problem {
+  const num = /^-?\d+(?:\.\d+)?/.exec(c.text.slice(c.i, c.lineEnd));
+  if (num) {
+    c.i += num[0].length;
+    return Number(num[0]);
+  }
+  const q = c.text[c.i];
+  if (q !== "'" && q !== '"') return { error: `Bad argument in ${name}(…): use a number or a 'string'` };
+  c.i++;
+  let s = "";
+  while (c.i < c.lineEnd && c.text[c.i] !== q) {
+    if (c.text[c.i] === "\\" && c.i + 1 < c.lineEnd) c.i++;
+    s += c.text[c.i++];
+  }
+  if (c.text[c.i] !== q) return { error: "Unterminated string" };
+  c.i++;
+  return s;
+}
+
+/** The argument list right after `(`; leaves the cursor after the closing `)`. */
+function parseArgs(c: Cursor, name: string): Arg[] | Problem {
+  const args: Arg[] = [];
+  skipWs(c);
+  if (c.text[c.i] === ")") {
+    c.i++;
+    return args;
+  }
+  for (;;) {
+    skipWs(c);
+    const arg = parseArg(c, name);
+    if (typeof arg === "object") return arg;
+    args.push(arg);
+    skipWs(c);
+    const sep = c.text[c.i++];
+    if (sep === ")") return args;
+    if (sep !== ",") return { error: `Expected , or ) in ${name}(…)` };
+  }
+}
+
+/** Checks a call against its function's signature: the problem, or null when it fits. */
+function checkCall(name: string, args: Arg[]): string | null {
+  const fn = Object.hasOwn(FUNCTIONS, name) ? FUNCTIONS[name] : undefined;
+  if (!fn) return `Unknown function ${name}()`;
+  const max = fn.variadic ? Infinity : fn.params.length;
+  if (args.length < fn.required || args.length > max) {
+    if (fn.required !== max) return `Usage: ${fn.signature}`;
+    const plural = max === 1 ? "" : "s";
+    return `${name}() takes ${max} argument${plural}`;
+  }
+  const typed = args.every((a, k) => k >= fn.params.length || typeof a === fn.params[k]);
+  return typed ? null : `Usage: ${fn.signature}`;
+}
+
 /** Parses one expression starting right after `{{`; returns the call and the offset after `}}`, or an error. */
 function parseExpr(text: string, from: number): { call: Call; next: number } | TemplateError {
   const start = from - 2;
-  let i = from;
-  const lineEnd = (() => {
-    const n = text.indexOf("\n", from);
-    return n < 0 ? text.length : n;
-  })();
+  const nl = text.indexOf("\n", from);
+  const lineEnd = nl < 0 ? text.length : nl;
   const fail = (message: string, end = lineEnd): TemplateError => ({ message, start, end: Math.max(end, start + 2) });
-  const ws = () => {
-    while (i < lineEnd && (text[i] === " " || text[i] === "\t")) i++;
-  };
+  const c: Cursor = { text, i: from, lineEnd };
 
-  ws();
-  const id = /^[A-Za-z_]\w*/.exec(text.slice(i, lineEnd));
+  skipWs(c);
+  const id = /^[A-Za-z_]\w*/.exec(text.slice(c.i, lineEnd));
   if (!id) return fail("Expected a function name after {{");
   const name = id[0];
-  i += name.length;
-  ws();
-  const args: Arg[] = [];
-  if (text[i] === "(") {
-    i++;
-    ws();
-    if (text[i] === ")") i++;
-    else {
-      for (;;) {
-        ws();
-        const num = /^-?\d+(?:\.\d+)?/.exec(text.slice(i, lineEnd));
-        if (num) {
-          args.push(Number(num[0]));
-          i += num[0].length;
-        } else if (text[i] === "'" || text[i] === '"') {
-          const q = text[i++];
-          let s = "";
-          while (i < lineEnd && text[i] !== q) {
-            if (text[i] === "\\" && i + 1 < lineEnd) i++;
-            s += text[i++];
-          }
-          if (text[i] !== q) return fail("Unterminated string");
-          i++;
-          args.push(s);
-        } else return fail(`Bad argument in ${name}(…): use a number or a 'string'`);
-        ws();
-        if (text[i] === ",") { i++; continue; }
-        if (text[i] === ")") { i++; break; }
-        return fail(`Expected , or ) in ${name}(…)`);
-      }
-    }
-    ws();
+  c.i += name.length;
+  skipWs(c);
+  let args: Arg[] = [];
+  if (text[c.i] === "(") {
+    c.i++;
+    const parsed = parseArgs(c, name);
+    if (!Array.isArray(parsed)) return fail(parsed.error);
+    args = parsed;
+    skipWs(c);
   }
-  if (!text.startsWith("}}", i)) return fail("Expected }}");
-  const next = i + 2;
-
-  const fn = Object.prototype.hasOwnProperty.call(FUNCTIONS, name) ? FUNCTIONS[name] : undefined;
-  if (!fn) return fail(`Unknown function ${name}()`, next);
-  const max = fn.variadic ? Infinity : fn.params.length;
-  if (args.length < fn.required || args.length > max) {
-    return fail(fn.required === max ? `${name}() takes ${max} argument${max === 1 ? "" : "s"}` : `Usage: ${fn.signature}`, next);
-  }
-  for (let k = 0; k < args.length && k < fn.params.length; k++) {
-    if (typeof args[k] !== fn.params[k]) return fail(`Usage: ${fn.signature}`, next);
-  }
+  if (!text.startsWith("}}", c.i)) return fail("Expected }}");
+  const next = c.i + 2;
+  const problem = checkCall(name, args);
+  if (problem) return fail(problem, next);
   return { call: { name, args, start, end: next }, next };
 }
 
@@ -168,7 +193,7 @@ export function parseTemplate(text: string): Parsed {
   let run = "";
   let i = 0;
   while (i < text.length) {
-    if (text.startsWith("\\{{", i)) {
+    if (text.startsWith(String.raw`\{{`, i)) {
       run += "{{";
       i += 3;
     } else if (text.startsWith("{{", i)) {

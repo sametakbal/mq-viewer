@@ -35,7 +35,7 @@ body { background: var(--bg, #101215); overflow: hidden; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 button { font: inherit; color: inherit; }
-button:disabled { cursor: not-allowed !important; opacity: .45; }
+button:disabled { cursor: not-allowed; opacity: .45; }
 input, select, textarea { font: inherit; color: var(--text); }
 ::selection { background: var(--sel); }
 
@@ -160,11 +160,13 @@ select option { background: var(--panel); color: var(--text); }
 .kbd { font: 10.5px 'JetBrains Mono', monospace; padding: 1px 5px; border: 1px solid var(--line2); border-radius: 3px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 
-.hoverable:hover { background: var(--hover) !important; }
+/* Rows that also have a resting colour set it through --row-bg, so the hover colour can win without !important. */
+.hoverable { background: var(--row-bg, transparent); }
+.hoverable:hover { background: var(--hover); }
 .skel { height: 8px; border-radius: 2px; background: var(--skel); }
 
 /* ── overlays ────────────────────────────────────────── */
-.scrim { position: absolute; left: 0; right: 0; top: 3px; bottom: 0; background: var(--scrim); z-index: 10; }
+.scrim { position: absolute; left: 0; right: 0; top: 3px; bottom: 0; width: 100%; height: calc(100% - 3px); padding: 0; border: 0; background: var(--scrim); z-index: 10; cursor: default; }
 .modal {
   position: absolute; left: 50%; transform: translateX(-50%); z-index: 11; background: var(--panel); border: 1px solid var(--line2);
   border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; max-height: calc(100% - 40px);
@@ -200,3 +202,5 @@ select option { background: var(--panel); color: var(--text); }
 .q-grid {
   display: grid; grid-template-columns: minmax(0, 1fr) 96px 280px 96px 96px 76px 76px 150px; align-items: center; padding: 0 20px;
 }
+/* Menu items that are real buttons (so they work from the keyboard) look like the others. */
+button.menu-item { width: 100%; border: 0; background: transparent; color: inherit; text-align: left; }

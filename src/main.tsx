@@ -18,5 +18,6 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
 
 // Dev-only handle for driving the UI from DevTools / automated checks.
 if (import.meta.env.DEV) {
-  void import("./state").then(({ useApp }) => Object.assign(window, { __app: useApp }));
+  const { useApp } = await import("./state");
+  Object.assign(window, { __app: useApp });
 }

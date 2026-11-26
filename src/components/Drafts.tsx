@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { useApp } from "../state";
 import { draftConnId, draftTargets, sendDraft } from "../lib/drafts";
-import type { Template } from "../lib/types";
+import type { PutTarget, Template } from "../lib/types";
 import { Icon, press, Spinner } from "./ui";
 
 /** Sidebar list of saved sample messages; each one goes to its queue in one click. */
@@ -60,7 +60,17 @@ function NewDraftButton() {
   );
 }
 
-function DraftRow({ t }: { t: Template }) {
+/** Hover text: name, where it goes and how many messages, e.g. "Order → ORDERS on dev and AUDIT · ×5". */
+function draftTitle(t: Template, connName: string | undefined, targets: PutTarget[], more: number) {
+  const parts = [t.name];
+  if (t.queue) parts.push(` → ${t.queue}`);
+  if (connName) parts.push(` on ${connName}`);
+  if (more > 0) parts.push(` and ${targets.slice(-more).map((x) => x.queue).join(", ")}`);
+  if (t.count && t.count > 1) parts.push(` · ×${t.count}`);
+  return parts.join("");
+}
+
+function DraftRow({ t }: Readonly<{ t: Template }>) {
   const connId = draftConnId(t);
   const conn = useApp((s) => s.connections.find((c) => c.id === connId));
   const connections = useApp((s) => s.connections);
@@ -69,7 +79,7 @@ function DraftRow({ t }: { t: Template }) {
   const { setOverlay, saveTemplates } = useApp.getState();
   const [hover, setHover] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<"send" | "delete" | null>(null);
+  const [confirm, setConfirm] = useState<Confirm>(null);
   const prod = targets.some((x) => connections.find((c) => c.id === x.connId)?.env === "PROD");
 
   useEffect(() => {
@@ -90,6 +100,7 @@ function DraftRow({ t }: { t: Template }) {
     await saveTemplates(useApp.getState().templates.filter((x) => x.name !== t.name));
   };
   const edit = () => connId && setOverlay({ kind: "put", connId, queue: t.queue ?? "", draftName: t.name });
+  const sendTitle = t.queue ? `Send to ${targets.map((x) => x.queue).join(", ")}` : "Choose a queue";
 
   return (
     <div
@@ -97,7 +108,7 @@ function DraftRow({ t }: { t: Template }) {
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => { setHover(false); setConfirm(null); }}
       {...press(edit)}
-      title={`${t.name}${t.queue ? ` → ${t.queue}` : ""}${conn ? ` on ${conn.name}` : ""}${more > 0 ? ` and ${targets.slice(-more).map((x) => x.queue).join(", ")}` : ""}${t.count && t.count > 1 ? ` · ×${t.count}` : ""}`}
+      title={draftTitle(t, conn?.name, targets, more)}
       style={{ minHeight: 34, display: "flex", alignItems: "center", gap: 8, padding: "3px 8px 3px 14px", cursor: "pointer" }}
     >
       <Icon name="ph-note-pencil" size={14} color="var(--faint)" />
@@ -110,29 +121,42 @@ function DraftRow({ t }: { t: Template }) {
           {conn ? <span style={{ color: prod ? "var(--err)" : "var(--faint)" }}> · {conn.name}</span> : null}
         </span>
       </div>
-      {confirm ? (
-        <button
-          className={`btn xs ${confirm === "delete" ? "danger" : "prod"}`}
-          onClick={(e) => { e.stopPropagation(); void (confirm === "send" ? send() : remove()); }}
-        >
-          {confirm === "send" ? "Send to PROD?" : "Delete?"}
-        </button>
-      ) : busy ? (
-        <Spinner />
-      ) : hover ? (
-        <span style={{ display: "flex" }} role="presentation" onClick={(e) => e.stopPropagation()}>
-          <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Delete draft" onClick={() => void remove()}><Icon name="ph-trash" /></button>
-          <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Edit in Put message" onClick={edit}><Icon name="ph-pencil-simple" /></button>
-          <button
-            className="icon-btn sm"
-            style={{ width: 22, height: 22, fontSize: 13, color: "var(--accent)" }}
-            title={t.queue ? `Send to ${targets.map((x) => x.queue).join(", ")}` : "Choose a queue"}
-            onClick={() => void send()}
-          >
-            <Icon name="ph-paper-plane-tilt" />
-          </button>
-        </span>
-      ) : null}
+      <DraftActions
+        confirm={confirm} busy={busy} hover={hover} sendTitle={sendTitle}
+        onSend={() => void send()} onRemove={() => void remove()} onEdit={edit}
+      />
     </div>
+  );
+}
+
+type Confirm = "send" | "delete" | null;
+
+/** The right end of a draft row: a pending confirmation, a spinner while sending, or the hover buttons. */
+function DraftActions({ confirm, busy, hover, sendTitle, onSend, onRemove, onEdit }: Readonly<{
+  confirm: Confirm; busy: boolean; hover: boolean; sendTitle: string;
+  onSend: () => void; onRemove: () => void; onEdit: () => void;
+}>) {
+  // The buttons act on their own: a click must not also open the draft in Put message.
+  const only = (run: () => void) => (e: MouseEvent) => {
+    e.stopPropagation();
+    run();
+  };
+  if (confirm) {
+    return (
+      <button className={`btn xs ${confirm === "delete" ? "danger" : "prod"}`} onClick={only(confirm === "send" ? onSend : onRemove)}>
+        {confirm === "send" ? "Send to PROD?" : "Delete?"}
+      </button>
+    );
+  }
+  if (busy) return <Spinner />;
+  if (!hover) return null;
+  return (
+    <span style={{ display: "flex" }}>
+      <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Delete draft" onClick={only(onRemove)}><Icon name="ph-trash" /></button>
+      <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Edit in Put message" onClick={only(onEdit)}><Icon name="ph-pencil-simple" /></button>
+      <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13, color: "var(--accent)" }} title={sendTitle} onClick={only(onSend)}>
+        <Icon name="ph-paper-plane-tilt" />
+      </button>
+    </span>
   );
 }

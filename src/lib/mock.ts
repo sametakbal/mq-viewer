@@ -47,18 +47,31 @@ function q(name: string, depth: number, maxDepth: number, ipprocs: number, oppro
 }
 
 function utf8b64(s: string) {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+  return btoa(String.fromCodePoint(...new TextEncoder().encode(s)));
+}
+
+const PRIORITY: Partial<Record<number, number>> = { 6: 9, 13: 0 };
+
+function formatOf(i: number) {
+  if (i === 12) return "";
+  return [2, 19, 23].includes(i) ? "MQHRF2" : "MQSTR";
+}
+
+function kindOf(body: string): Message["kind"] {
+  const t = body.trim();
+  if (t.startsWith("{")) return "json";
+  return t.startsWith("<") ? "xml" : "text";
 }
 
 function makeMessage(i: number, raw: string, kind: Message["kind"]): Message {
   const msgId = qmId(i);
   const hasCorr = [3, 8, 14, 21].includes(i);
   const correlId = hasCorr ? Array.from({ length: 24 }, (_, k) => ((((i + 1) * (k + 7) * 2654435761) >>> 0) % 256).toString(16).padStart(2, "0").toUpperCase()).join("") : "0".repeat(48);
-  const fmt = i === 12 ? "" : [2, 19, 23].includes(i) ? "MQHRF2" : "MQSTR";
+  const fmt = formatOf(i);
   const size = new TextEncoder().encode(raw).length;
   const put = new Date(Date.UTC(2026, 9, 4, 7, 12, 4) + i * 97_000 + (i * 389) % 1000);
   return {
-    seq: i + 1, msgId, correlId, putTime: put.toISOString(), format: fmt, size, priority: i === 6 ? 9 : i === 13 ? 0 : 4,
+    seq: i + 1, msgId, correlId, putTime: put.toISOString(), format: fmt, size, priority: PRIORITY[i] ?? 4,
     persistence: i % 5 !== 2 ? 1 : 0, ccsid: 1208, charset: "UTF-8", kind, preview: raw.replace(/\s+/g, " ").slice(0, 240),
     text: raw, base64: utf8b64(raw), truncated: false,
     mqmd: [
@@ -101,9 +114,11 @@ function seed() {
   docs.connections = { version: 1, connections: conns };
 }
 
+const ENV_SWATCH: Record<Connection["env"], number> = { PROD: 0, TEST: 1, DEV: 3 };
+
 function conn(id: string, name: string, folder: string, env: Connection["env"], tls: boolean): Connection {
   return {
-    id, name, folder, env, color: env === "PROD" ? 0 : env === "TEST" ? 1 : 3, host: env === "PROD" ? "pay-mq-prd01.corp.internal" : "localhost",
+    id, name, folder, env, color: ENV_SWATCH[env], host: env === "PROD" ? "pay-mq-prd01.corp.internal" : "localhost",
     port: 1414, qmgr: env === "PROD" ? "PAY.PRD.QM1" : "QM1", channel: env === "PROD" ? "PAYAPI.SVRCONN" : "DEV.ADMIN.SVRCONN", user: "svc_payapi",
     savePassword: true, tls: { enabled: tls, cipher: "TLS_AES_256_GCM_SHA384", keystore: "~/certs/payapi-client.p12", truststore: "", certLabel: "", peerName: "" },
   };
@@ -127,8 +142,25 @@ export async function mockBackend(cmd: string, a: Record<string, unknown>): Prom
   }
 }
 
+/** Rejects the way the sidecar does: an MqError (reason code and MQRC name) — here also an Error. */
+const fail = (code: number, name: string, message: string) => Promise.reject(Object.assign(new Error(message), { code, name, cc: 2 }));
+
+function mockPut(p: Record<string, unknown>) {
+  const list = (queues[p.queue as string] ??= []);
+  const ids: string[] = [];
+  const bodies = p.bodies as string[] | undefined;
+  const count = bodies?.length ?? (p.count as number);
+  for (let i = 0; i < count; i++) {
+    const body = bodies?.[i] ?? (p.body as string) ?? "";
+    const m = makeMessage(list.length + 100 + i, body, kindOf(body));
+    m.putTime = new Date().toISOString();
+    list.push(m);
+    ids.push(m.msgId);
+  }
+  return { count, msgIds: ids, elapsedMs: 23 };
+}
+
 async function mqCall(method: string, p: Record<string, unknown>): Promise<unknown> {
-  const fail = (code: number, name: string, message: string) => Promise.reject({ code, name, cc: 2, message });
   const need: Partial<Record<string, keyof QueueAccess>> = { browse: "browse", detail: "browse", put: "put", delete: "get", purge: "get" };
   const right = need[method];
   if (p.connId === NO_PCF && right && !probeAccess[p.queue as string]?.[right]) {
@@ -140,7 +172,8 @@ async function mqCall(method: string, p: Record<string, unknown>): Promise<unkno
       await wait(500);
       const c = p.conn as { id: string; qmgr: string };
       if (c.id === "c-test") return fail(2538, "MQRC_HOST_NOT_AVAILABLE", "MQJE001: Completion Code '2', Reason '2538'.");
-      return { qmgr: c.qmgr, version: "9.4.0.5", cmdLevel: 940, platform: "MQPL_UNIX", elapsedMs: 184, tlsProtocol: "TLSv1.3", tlsCipher: "TLS_AES_256_GCM_SHA384", pcf: c.id !== NO_PCF };
+      const version = "9.4.0.5"; // NOSONAR S1313: an IBM MQ version (V.R.M.F), not an IP address
+      return { qmgr: c.qmgr, version, cmdLevel: 940, platform: "MQPL_UNIX", elapsedMs: 184, tlsProtocol: "TLSv1.3", tlsCipher: "TLS_AES_256_GCM_SHA384", pcf: c.id !== NO_PCF };
     }
     case "disconnect": return { ok: true };
     case "listQueues": {
@@ -157,21 +190,7 @@ async function mqCall(method: string, p: Record<string, unknown>): Promise<unkno
       return { queue: p.queue as string, depth: msgs.length, maxDepth: 5000, offset: off, messages: page, more: off + lim < msgs.length, browsedAt: new Date().toISOString() } satisfies BrowseResult;
     }
     case "detail": return queues[p.queue as string]?.find((m) => m.msgId === p.msgId) ?? fail(2033, "MQRC_NO_MSG_AVAILABLE", "gone");
-    case "put": {
-      const list = (queues[p.queue as string] ??= []);
-      const ids: string[] = [];
-      const bodies = p.bodies as string[] | undefined;
-      const count = bodies?.length ?? (p.count as number);
-      for (let i = 0; i < count; i++) {
-        const body = bodies?.[i] ?? (p.body as string) ?? "";
-        const kind = body.trim().startsWith("{") ? "json" : body.trim().startsWith("<") ? "xml" : "text";
-        const m = makeMessage(list.length + 100 + i, body, kind);
-        m.putTime = new Date().toISOString();
-        list.push(m);
-        ids.push(m.msgId);
-      }
-      return { count, msgIds: ids, elapsedMs: 23 };
-    }
+    case "put": return mockPut(p);
     case "delete": {
       const ids = new Set(p.msgIds as string[]);
       const list = queues[p.queue as string] ?? [];

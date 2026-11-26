@@ -1,7 +1,7 @@
 import { activeTabOf, connOf, queueAccess, useApp } from "../state";
 import { EnvBadge, Icon, press, StatusDot } from "./ui";
 
-const VERSION = "2.0.0";
+const VERSION = __APP_VERSION__;
 
 export default function TopBar() {
   const tab = useApp(activeTabOf);

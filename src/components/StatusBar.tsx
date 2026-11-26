@@ -1,6 +1,46 @@
-import { activeTabOf, connOf, useApp } from "../state";
+import { activeTabOf, connOf, useApp, type BrowseState, type ConnStatus } from "../state";
 import { clock, tlsLabel } from "../lib/format";
 import { Icon } from "./ui";
+
+type Tab = ReturnType<typeof activeTabOf>;
+type Conn = NonNullable<ReturnType<typeof connOf>>;
+type Status = ConnStatus | undefined;
+type Browse = BrowseState | undefined;
+
+/** Host, channel, queue manager and TLS of the connection in focus. */
+function connItems(conn: Conn, st: Status) {
+  const items = [{ icon: "ph-hard-drives", t: `${conn.host}:${conn.port}` }, { icon: "ph-plugs-connected", t: conn.channel }, { icon: "ph-database", t: st?.info?.qmgr ?? conn.qmgr }];
+  if (st?.state === "connected" && st.info?.tlsProtocol) {
+    items.push({ icon: "ph-lock-simple", t: [tlsLabel(st.info.tlsProtocol), st.info.tlsCipher].filter(Boolean).join(" · ") });
+  } else if (conn.tls.enabled) {
+    items.push({ icon: "ph-lock-simple", t: `TLS · ${conn.tls.cipher}` });
+  }
+  return items;
+}
+
+/** The status dot, the state text on the left and the freshness text on the right. */
+function connState(conn: Conn, st: Status, tab: Tab, b: Browse, interval: number) {
+  switch (st?.state) {
+    case "connected": {
+      let right = `Connected in ${st.info?.elapsedMs ?? "—"} ms`;
+      if (b?.browsedAt) {
+        const auto = b.auto && interval ? `auto ${interval}s` : "auto off";
+        right = `Last refresh ${clock(b.browsedAt)} · ${auto}`;
+      } else if (st.queuesAt) right = `Queues refreshed ${clock(st.queuesAt)}`;
+      return { dot: "var(--ok)", state: "Connected", right };
+    }
+    case "connecting":
+      return { dot: "var(--warn)", state: "Connecting…", right: tab?.queue ? `Opening ${tab.queue}` : `Opening ${conn.qmgr}` };
+    case "error":
+      return {
+        dot: "var(--err)",
+        state: `Disconnected · MQRC ${st.error?.code || st.error?.name}`,
+        right: st.lastAttempt ? `Last attempt ${clock(st.lastAttempt)}` : "",
+      };
+    default:
+      return { dot: "var(--faint)", state: "Disconnected", right: "" };
+  }
+}
 
 export default function StatusBar() {
   const tab = useApp(activeTabOf);
@@ -9,41 +49,10 @@ export default function StatusBar() {
   const b = useApp((s) => (tab ? s.browse[tab.id] : undefined));
   const interval = useApp((s) => s.settings.refreshInterval);
 
-  let dot = "var(--faint)";
-  let state = "No active connection";
-  let right = "mq-viewer 2.0.0";
-  const items: { icon: string; t: string }[] = [];
-
-  if (conn) {
-    items.push({ icon: "ph-hard-drives", t: `${conn.host}:${conn.port}` }, { icon: "ph-plugs-connected", t: conn.channel }, { icon: "ph-database", t: st?.info?.qmgr ?? conn.qmgr });
-    if (st?.state === "connected" && st.info?.tlsProtocol) {
-      items.push({ icon: "ph-lock-simple", t: [tlsLabel(st.info.tlsProtocol), st.info.tlsCipher].filter(Boolean).join(" · ") });
-    } else if (conn.tls.enabled) {
-      items.push({ icon: "ph-lock-simple", t: `TLS · ${conn.tls.cipher}` });
-    }
-    switch (st?.state) {
-      case "connected":
-        dot = "var(--ok)";
-        state = "Connected";
-        if (b?.browsedAt) right = `Last refresh ${clock(b.browsedAt)} · ${b.auto && interval ? `auto ${interval}s` : "auto off"}`;
-        else if (st.queuesAt) right = `Queues refreshed ${clock(st.queuesAt)}`;
-        else right = `Connected in ${st.info?.elapsedMs ?? "—"} ms`;
-        break;
-      case "connecting":
-        dot = "var(--warn)";
-        state = "Connecting…";
-        right = tab?.queue ? `Opening ${tab.queue}` : `Opening ${conn.qmgr}`;
-        break;
-      case "error":
-        dot = "var(--err)";
-        state = `Disconnected · MQRC ${st.error?.code || st.error?.name}`;
-        right = st.lastAttempt ? `Last attempt ${clock(st.lastAttempt)}` : "";
-        break;
-      default:
-        state = "Disconnected";
-        right = "";
-    }
-  }
+  const items = conn ? connItems(conn, st) : [];
+  const { dot, state, right } = conn
+    ? connState(conn, st, tab, b, interval)
+    : { dot: "var(--faint)", state: "No active connection", right: `mq-viewer ${__APP_VERSION__}` };
 
   return (
     <div className="mono" style={{ height: 26, flex: "none", display: "flex", alignItems: "center", gap: 16, padding: "0 12px", background: "var(--chrome)", borderTop: "1px solid var(--line)", fontSize: 11, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden" }}>

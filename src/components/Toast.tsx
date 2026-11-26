@@ -7,7 +7,7 @@ export default function Toast() {
   if (!toast) return null;
   const ok = toast.tone === "ok";
   return (
-    <div className="toast" role="status">
+    <output className="toast">
       <Icon name={ok ? "ph-check-circle" : "ph-warning-octagon"} size={20} color={ok ? "var(--ok)" : "var(--err)"} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 600 }}>{toast.title}</div>
@@ -21,6 +21,6 @@ export default function Toast() {
         )}
       </div>
       <i {...press(close)} aria-label="Close" className="ph-light ph-x" style={{ fontSize: 13, color: "var(--faint)", cursor: "pointer" }} />
-    </div>
+    </output>
   );
 }

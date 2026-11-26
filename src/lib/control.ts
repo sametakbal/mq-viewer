@@ -15,13 +15,13 @@ const isControl = (code: number) => code < 32 || code === 127;
 
 /** One-glyph form for tight spaces (grid preview, hex ASCII column): ␍ ␊ ␁ ␂ ␃ … ␡ */
 export function controlPicture(code: number): string {
-  return String.fromCharCode(code === 127 ? 0x2421 : 0x2400 + code);
+  return String.fromCodePoint(code === 127 ? 0x2421 : 0x2400 + code);
 }
 
 export function withControlPictures(text: string): string {
   let out = "";
   for (const ch of text) {
-    const c = ch.charCodeAt(0);
+    const c = ch.codePointAt(0)!;
     out += isControl(c) ? controlPicture(c) : ch;
   }
   return out;
@@ -36,7 +36,7 @@ export function segments(text: string): Segment[] {
   const out: Segment[] = [];
   let run = "";
   for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
+    const c = text.codePointAt(i)!;
     if (!isControl(c)) {
       run += text[i];
       continue;
@@ -44,7 +44,7 @@ export function segments(text: string): Segment[] {
     if (run) out.push({ kind: "text", text: run });
     run = "";
     const lineEnd = c === 10 || c === 13;
-    const breakAfter = c === 10 || (c === 13 && text.charCodeAt(i + 1) !== 10);
+    const breakAfter = c === 10 || (c === 13 && text.codePointAt(i + 1) !== 10);
     out.push({ kind: "ctl", name: controlName(c)!, code: c, lineEnd, breakAfter });
   }
   if (run) out.push({ kind: "text", text: run });
@@ -56,8 +56,8 @@ export function controlSummary(text: string): string {
   let crlf = 0, lf = 0, cr = 0;
   const others = new Map<string, number>();
   for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c === 13 && text.charCodeAt(i + 1) === 10) {
+    const c = text.codePointAt(i)!;
+    if (c === 13 && text.codePointAt(i + 1) === 10) {
       crlf++;
       i++;
     } else if (c === 10) lf++;
@@ -75,6 +75,9 @@ export function controlSummary(text: string): string {
 
 const isPicture = (code: number) => (code >= 0x2400 && code <= 0x241f) || code === 0x2421;
 
+/** The control character a picture stands for (inverse of controlPicture). */
+const fromPicture = (code: number) => String.fromCodePoint(code === 0x2421 ? 127 : code - 0x2400);
+
 /**
  * Editor form of a body: every control character except LF and TAB becomes its one-glyph picture, so SOH/STX/ETX
  * are visible and a CR survives the textarea (which would otherwise normalise CRLF to LF). One code unit maps to
@@ -83,7 +86,7 @@ const isPicture = (code: number) => (code >= 0x2400 && code <= 0x241f) || code =
 export function toEditorText(text: string): string {
   let out = "";
   for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
+    const c = text.codePointAt(i)!;
     out += isControl(c) && c !== 10 && c !== 9 ? controlPicture(c) : text[i];
   }
   return out;
@@ -93,13 +96,13 @@ export function toEditorText(text: string): string {
 export function fromEditorText(text: string): string {
   let out = "";
   for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    out += isPicture(c) ? String.fromCharCode(c === 0x2421 ? 127 : c - 0x2400) : text[i];
+    const c = text.codePointAt(i)!;
+    out += isPicture(c) ? fromPicture(c) : text[i];
   }
   return out;
 }
 
-export const isControlPicture = (ch: string) => ch.length === 1 && isPicture(ch.charCodeAt(0));
+export const isControlPicture = (ch: string) => ch.length === 1 && isPicture(ch.codePointAt(0)!);
 
 /** Characters offered by the editor's insert menu, most common framing characters first. */
 export const INSERTABLE: { code: number; name: string }[] = [

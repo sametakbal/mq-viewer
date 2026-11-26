@@ -17,7 +17,26 @@ interface Props {
   hint?: string;
 }
 
-export default function ErrorView({ connId, error, retryable, onRetry, queue, hint }: Props) {
+const EDIT_ACTION = {
+  credentials: { label: "Edit credentials", icon: "ph-key" },
+  tls: { label: "Edit TLS settings", icon: "ph-lock-simple" },
+  connection: { label: "Edit connection", icon: "ph-pencil-simple" },
+};
+
+const CERT_LOOK = {
+  good: { color: "var(--ok)", icon: "ph-check-circle" },
+  bad: { color: "var(--err)", icon: "ph-x-circle" },
+  unknown: { color: "var(--faint)", icon: "ph-question" },
+};
+
+/** How a certificate's status line reads: trusted, rejected by the truststore, or neither. */
+function certVerdict(status: string): keyof typeof CERT_LOOK {
+  if (/trusted|in truststore|received/i.test(status) && !/not/i.test(status)) return "good";
+  if (/not in truststore/i.test(status)) return "bad";
+  return "unknown";
+}
+
+export default function ErrorView({ connId, error, retryable, onRetry, queue, hint }: Readonly<Props>) {
   const conn = useApp((s) => connOf(s, connId));
   const st = useApp((s) => s.status[connId]);
   const { connect, setOverlay } = useApp.getState();
@@ -52,8 +71,7 @@ export default function ErrorView({ connId, error, retryable, onRetry, queue, hi
     ...(conn.tls.enabled && conn.tls.truststore ? [{ k: "Truststore", v: conn.tls.truststore }] : []),
     { k: "Time", v: `${new Date().toISOString().slice(0, 10)} ${clock(st?.lastAttempt ?? new Date())}` },
   ];
-  const editLabel = ex.edit === "credentials" ? "Edit credentials" : ex.edit === "tls" ? "Edit TLS settings" : "Edit connection";
-  const editIcon = ex.edit === "credentials" ? "ph-key" : ex.edit === "tls" ? "ph-lock-simple" : "ph-pencil-simple";
+  const { label: editLabel, icon: editIcon } = EDIT_ACTION[ex.edit];
   const copyDetails = () =>
     copyText([`MQRC ${error.code} ${error.name}`, ex.title, ...details.map((d) => `${d.k}: ${d.v}`), logLine(error), ...(error.tlsChain ?? []).map((c) => `${c.role}: ${c.dn} — ${c.status}`)].join("\n"));
 
@@ -77,13 +95,11 @@ export default function ErrorView({ connId, error, retryable, onRetry, queue, hi
           <div style={{ padding: "16px 24px", borderBottom: "1px solid var(--line)" }}>
             <div className="caps" style={{ marginBottom: 10 }}>CERTIFICATE CHAIN PRESENTED BY SERVER</div>
             <div style={{ border: "1px solid var(--line)", borderRadius: 6, overflow: "hidden" }}>
-              {error.tlsChain.map((c, i) => {
-                const good = /trusted|in truststore|received/i.test(c.status) && !/not/i.test(c.status);
-                const bad = /not in truststore/i.test(c.status);
-                const color = good ? "var(--ok)" : bad ? "var(--err)" : "var(--faint)";
+              {error.tlsChain.map((c) => {
+                const { color, icon } = CERT_LOOK[certVerdict(c.status)];
                 return (
-                  <div key={i} style={{ display: "grid", gridTemplateColumns: "20px 110px minmax(0,1fr) auto", gap: 10, alignItems: "center", padding: "9px 12px", borderBottom: "1px solid var(--line-soft)", fontSize: 12 }}>
-                    <Icon name={good ? "ph-check-circle" : bad ? "ph-x-circle" : "ph-question"} size={15} color={color} />
+                  <div key={`${c.role}|${c.dn}`} style={{ display: "grid", gridTemplateColumns: "20px 110px minmax(0,1fr) auto", gap: 10, alignItems: "center", padding: "9px 12px", borderBottom: "1px solid var(--line-soft)", fontSize: 12 }}>
+                    <Icon name={icon} size={15} color={color} />
                     <span style={{ color: "var(--muted)" }}>{c.role}</span>
                     <span className="mono ellipsis" style={{ fontSize: 11.5 }} title={c.dn}>{c.dn}</span>
                     <span style={{ fontSize: 11.5, color }}>{c.status}</span>

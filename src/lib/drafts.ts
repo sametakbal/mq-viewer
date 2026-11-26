@@ -2,13 +2,13 @@
 import { emptyMqmd, useApp } from "../state";
 import { api, asMqError } from "./rpc";
 import { copyText, shortId } from "./format";
+import { errText } from "./mqrc";
 import { hasTemplate, renderBodies } from "./template";
 import type { MqError, PutMqmd, PutProperty, PutResult, PutTarget, Template } from "./types";
 
 type Body = { body?: string; bodyBase64?: string };
 type Payload = Body & { bodies?: string[] };
 
-const errText = (err: MqError) => `${err.code ? `MQRC ${err.code} ` : ""}${err.name}`;
 
 /** Expands {{ … }} expressions into one body per message; null after reporting a template error. */
 function renderPayload(body: Body, count: number): Payload | null {
@@ -37,12 +37,13 @@ export async function putAndReport(connId: string, queue: string, body: Body,
   if (!payload) return false;
   try {
     const r = await api.put(connId, queue, payload, mqmd, properties.filter((p) => p.name.trim()), count);
-    const last = r.msgIds[r.msgIds.length - 1];
+    const last = r.msgIds.at(-1)!;
     const what = r.count > 1 ? `${r.count} messages` : "Message";
+    const prefix = label ? `${what} · ` : "";
     showToast({
       tone: "ok",
       title: label ? `${label} → ${queue}` : `${what} sent to ${queue}`,
-      sub: `${label ? `${what} · ` : ""}MsgId ${shortId(last)} · ${r.count} of ${r.count} · ${r.elapsedMs} ms`,
+      sub: `${prefix}MsgId ${shortId(last)} · ${r.count} of ${r.count} · ${r.elapsedMs} ms`,
       actions: [
         { label: "Browse queue", run: () => openBrowse(connId, queue) },
         { label: "Copy MsgId", run: () => void copyText(r.msgIds.join("\n")) },
@@ -98,16 +99,20 @@ export async function putToTargets(targets: PutTarget[], body: Body, mqmd: PutMq
       const err: MqError = useApp.getState().status[connId]?.error ?? { code: 0, cc: 2, name: "NOT_CONNECTED", message: "" };
       return ts.map((t) => ({ t, err }));
     }
-    const out: Outcome[] = [];
-    for (const t of ts) {
+    // One connection handles one put at a time, so its targets are chained rather than fired together.
+    const putOne = async (t: PutTarget): Promise<Outcome> => {
       try {
-        out.push({ t, r: await api.put(connId, t.queue, payload, mqmd, props, count) });
+        const r = await api.put(connId, t.queue, payload, mqmd, props, count);
         afterPut(connId, t.queue);
+        return { t, r };
       } catch (e) {
-        out.push({ t, err: asMqError(e) });
+        return { t, err: asMqError(e) };
       }
-    }
-    return out;
+    };
+    return ts.reduce<Promise<Outcome[]>>(
+      (prev, t) => prev.then(async (done) => [...done, await putOne(t)]),
+      Promise.resolve([]),
+    );
   }))).flat();
 
   const ok = outcomes.filter((o) => o.r);
@@ -118,7 +123,7 @@ export async function putToTargets(targets: PutTarget[], body: Body, mqmd: PutMq
   if (!failed.length) {
     s.showToast({
       tone: "ok",
-      title: `${label ? `${label} → ` : `${what} sent to `}${list.length} queues`,
+      title: label ? `${label} → ${list.length} queues` : `${what} sent to ${list.length} queues`,
       sub: `${ok.map((o) => where(o.t)).join(" · ")} · ${Math.round(performance.now() - started)} ms`,
       actions,
     });

@@ -35,6 +35,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -284,16 +285,28 @@ class MqOpsTest {
         assertEquals(new MqOps.QueueList("probe", List.of()), list);
     }
 
+    private static boolean has(int options, int flag) {
+        return (options & flag) != 0;
+    }
+
     /** accessQueue answers by open option: a reason code per option, or a queue mock for MQOO_INQUIRE. */
     private void access(String name, int inquire, int browse, int output, int input, MQQueue inqQueue) throws Exception {
         when(qm.accessQueue(eq(name), anyInt())).thenAnswer(inv -> {
             int opts = inv.getArgument(1);
-            int rc = (opts & CMQC.MQOO_INQUIRE) != 0 ? inquire : (opts & CMQC.MQOO_BROWSE) != 0 ? browse
-                    : (opts & CMQC.MQOO_OUTPUT) != 0 ? output : input;
+            int rc;
+            if (has(opts, CMQC.MQOO_INQUIRE)) {
+                rc = inquire;
+            } else if (has(opts, CMQC.MQOO_BROWSE)) {
+                rc = browse;
+            } else if (has(opts, CMQC.MQOO_OUTPUT)) {
+                rc = output;
+            } else {
+                rc = input;
+            }
             if (rc != 0) {
                 throw mqe(rc);
             }
-            return (opts & CMQC.MQOO_INQUIRE) != 0 && inqQueue != null ? inqQueue : mock(MQQueue.class);
+            return has(opts, CMQC.MQOO_INQUIRE) && inqQueue != null ? inqQueue : mock(MQQueue.class);
         });
     }
 
@@ -400,7 +413,7 @@ class MqOpsTest {
 
         ArgumentCaptor<MQGetMessageOptions> gmo = ArgumentCaptor.forClass(MQGetMessageOptions.class);
         verify(bq, atLeastOnce()).get(any(), gmo.capture());
-        assertTrue((gmo.getAllValues().get(gmo.getAllValues().size() - 1).options & CMQC.MQGMO_BROWSE_NEXT) != 0);
+        assertNotEquals(0, gmo.getAllValues().get(gmo.getAllValues().size() - 1).options & CMQC.MQGMO_BROWSE_NEXT);
     }
 
     @Test
@@ -521,7 +534,10 @@ class MqOpsTest {
         assertEquals("REPLY", f.get("ReplyToQ").v());
         assertEquals("20261003", f.get("PutDate").v());
         assertEquals(8, f.get("PutTime").v().length());
+    }
 
+    @Test
+    void mqmdDescribesDefaultsAndUnknownValues() throws Exception {
         MQMessage plain = new MQMessage();
         plain.format = null;
         plain.encoding = CMQC.MQENC_INTEGER_NORMAL;

@@ -91,49 +91,70 @@ export function hexRows(bytes: Uint8Array, maxRows = 1024): HexRow[] {
     rows.push({
       off: o.toString(16).padStart(6, "0").toUpperCase(),
       hex: (ch.slice(0, 8).map(h).join(" ") + "  " + ch.slice(8).map(h).join(" ")).padEnd(48, " "),
-      asc: ch.map((x) => (x >= 32 && x < 127 ? String.fromCharCode(x) : ".")).join(""),
+      asc: ch.map((x) => (x >= 32 && x < 127 ? String.fromCodePoint(x) : ".")).join(""),
     });
   }
   return rows;
 }
 
-/** Light tokenizer for the Put editor: colours JSON without needing it to be valid. */
-export function tokenizeJsonText(text: string): Tok[][] {
-  const re = /("(?:\\.|[^"\\])*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|(true|false|null)|([{}[\],:])|(\s+)|(.)/g;
-  return text.split("\n").map((line) => {
-    const toks: Tok[] = [];
-    let m: RegExpExecArray | null;
-    re.lastIndex = 0;
-    while ((m = re.exec(line))) {
-      if (m[1]) {
-        toks.push({ t: m[1], c: m[2] ? "var(--syn-key)" : "var(--syn-str)" });
-        if (m[2]) toks.push(P(m[2]));
-      } else if (m[3]) toks.push({ t: m[3], c: "var(--syn-num)" });
-      else if (m[4]) toks.push({ t: m[4], c: "var(--syn-bool)" });
-      else if (m[5]) toks.push(P(m[5]));
-      else toks.push({ t: m[0], c: "var(--text)" });
-    }
-    return toks;
-  });
+/** A sticky pattern and the tokens a match at the current offset turns into. */
+type Rule = [RegExp, (m: RegExpExecArray) => Tok[]];
+
+const plain = (t: string): Tok => ({ t, c: "var(--text)" });
+
+/** Splits a line by trying each rule at the current offset; a character no rule matches is plain text. */
+function scanLine(line: string, rules: Rule[]): Tok[] {
+  const toks: Tok[] = [];
+  let i = 0;
+  while (i < line.length) {
+    const hit = matchAt(line, i, rules);
+    toks.push(...hit.toks);
+    i = hit.end;
+  }
+  return toks;
 }
 
-export function tokenizeXmlText(text: string): Tok[][] {
-  const re = /(<\?|\?>|<\/?|\/?>)|("[^"]*")|([\w:.-]+)(?==)|(=)|([\w:.-]+)|(\s+)|(.)/g;
-  return text.split("\n").map((line) => {
-    const toks: Tok[] = [];
+function matchAt(line: string, i: number, rules: Rule[]): { toks: Tok[]; end: number } {
+  for (const [re, make] of rules) {
+    re.lastIndex = i;
+    const m = re.exec(line);
+    if (m) return { toks: make(m), end: re.lastIndex };
+  }
+  return { toks: [plain(line[i])], end: i + 1 };
+}
+
+const JSON_RULES: Rule[] = [
+  [/("(?:\\.|[^"\\])*")(\s*:)?/y, (m) => (m[2] ? [{ t: m[1], c: "var(--syn-key)" }, P(m[2])] : [{ t: m[1], c: "var(--syn-str)" }])],
+  [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y, (m) => [{ t: m[0], c: "var(--syn-num)" }]],
+  [/true|false|null/y, (m) => [{ t: m[0], c: "var(--syn-bool)" }]],
+  [/[{}[\],:]/y, (m) => [P(m[0])]],
+  [/\s+/y, (m) => [plain(m[0])]],
+];
+
+/** Light tokenizer for the Put editor: colours JSON without needing it to be valid. */
+export function tokenizeJsonText(src: string): Tok[][] {
+  return src.split("\n").map((line) => scanLine(line, JSON_RULES));
+}
+
+/** A name inside a tag: an attribute when `=` follows it, else the element name. */
+function xmlWord(m: RegExpExecArray, inTag: boolean): Tok {
+  if (m.input[m.index + m[0].length] === "=") return { t: m[0], c: "var(--syn-num)" };
+  return { t: m[0], c: inTag ? "var(--syn-key)" : "var(--text)" };
+}
+
+export function tokenizeXmlText(src: string): Tok[][] {
+  return src.split("\n").map((line) => {
     let inTag = false;
-    let m: RegExpExecArray | null;
-    re.lastIndex = 0;
-    while ((m = re.exec(line))) {
-      if (m[1]) {
-        inTag = !m[1].endsWith(">");
-        toks.push(P(m[1]));
-      } else if (m[2]) toks.push({ t: m[2], c: inTag ? "var(--syn-str)" : "var(--text)" });
-      else if (m[3]) toks.push({ t: m[3], c: "var(--syn-num)" });
-      else if (m[4]) toks.push(P(m[4]));
-      else if (m[5]) toks.push({ t: m[5], c: inTag ? "var(--syn-key)" : "var(--text)" });
-      else toks.push({ t: m[0], c: "var(--text)" });
-    }
-    return toks;
+    const rules: Rule[] = [
+      [/<\?|\?>|<\/?|\/?>/y, (m) => {
+        inTag = !m[0].endsWith(">");
+        return [P(m[0])];
+      }],
+      [/"[^"]*"/y, (m) => [{ t: m[0], c: inTag ? "var(--syn-str)" : "var(--text)" }]],
+      [/[\w:.-]+/y, (m) => [xmlWord(m, inTag)]],
+      [/=/y, (m) => [P(m[0])]],
+      [/\s+/y, (m) => [plain(m[0])]],
+    ];
+    return scanLine(line, rules);
   });
 }

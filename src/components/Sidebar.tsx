@@ -1,13 +1,14 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type MouseEvent } from "react";
 import { activeTabOf, useApp } from "../state";
-import { n } from "../lib/format";
+import { n, plural } from "../lib/format";
 import { short } from "../lib/mqrc";
 import { exportConnectionsToFile, importConnectionsFromFile } from "../lib/transfer";
 import type { Connection, QueueInfo } from "../lib/types";
-import { Icon, press, StatusDot } from "./ui";
+import { Icon, press, rowBg, StatusDot } from "./ui";
 import Drafts from "./Drafts";
 
 const TREE_QUEUES = 5;
+const GROUP_ORDER = new Map([["DEV", 0], ["TEST", 1], ["PROD", 3]]);
 
 /** Most interesting queues first: deepest local queues, SYSTEM.* left out. */
 function topQueues(queues: QueueInfo[]) {
@@ -40,7 +41,7 @@ export default function Sidebar() {
       const key = c.folder || c.env;
       map.set(key, [...(map.get(key) ?? []), c]);
     }
-    const order = (k: string) => (k === "DEV" ? 0 : k === "TEST" ? 1 : k === "PROD" ? 3 : 2);
+    const order = (k: string) => GROUP_ORDER.get(k) ?? 2;
     return [...map.entries()].sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0]));
   }, [connections, filter]);
 
@@ -93,13 +94,13 @@ export default function Sidebar() {
       </div>
       <Drafts />
       <div style={{ height: 32, flex: "none", borderTop: "1px solid var(--line)", display: "flex", alignItems: "center", padding: "0 14px", fontSize: 11.5, color: "var(--faint)" }}>
-        {connections.length ? `${connections.length} connection${connections.length === 1 ? "" : "s"} · ${connected} connected` : "No connections"}
+        {connections.length ? `${plural(connections.length, "connection")} · ${connected} connected` : "No connections"}
       </div>
     </aside>
   );
 }
 
-function ConnectionNode({ conn }: { conn: Connection }) {
+function ConnectionNode({ conn }: Readonly<{ conn: Connection }>) {
   const st = useApp((s) => s.status[conn.id]);
   const tab = useApp(activeTabOf);
   const focus = useApp((s) => s.focusConn);
@@ -111,6 +112,12 @@ function ConnectionNode({ conn }: { conn: Connection }) {
   const expanded = connected && !userCollapsed;
   const active = tab?.connId === conn.id || (!tab && focus === conn.id);
   const queues = st?.queues ? topQueues(st.queues) : [];
+
+  /** Row buttons act on their own: the click must not also toggle the row. */
+  const only = (run: () => void) => (e: MouseEvent) => {
+    e.stopPropagation();
+    run();
+  };
 
   const onRow = () => {
     useApp.setState({ focusConn: conn.id });
@@ -129,18 +136,18 @@ function ConnectionNode({ conn }: { conn: Connection }) {
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
         className="hoverable"
-        style={{ height: 28, display: "flex", alignItems: "center", gap: 7, padding: "0 8px 0 24px", cursor: "pointer", background: active ? "var(--hover)" : "transparent" }}
+        style={{ height: 28, display: "flex", alignItems: "center", gap: 7, padding: "0 8px 0 24px", cursor: "pointer", ...rowBg(active ? "var(--hover)" : "transparent") }}
       >
         <Icon name={expanded ? "ph-caret-down" : "ph-caret-right"} size={11} color="var(--faint)" style={{ width: 11 }} />
         <StatusDot state={st?.state} />
         <span className="ellipsis" style={{ flex: 1, fontSize: 12.5, color: st?.state && st.state !== "disconnected" ? "var(--text)" : "var(--muted)", fontWeight: active ? 600 : 400 }}>{conn.name}</span>
         {hover ? (
-          <span style={{ display: "flex" }} role="presentation" onClick={(e) => e.stopPropagation()}>
-            <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Edit" onClick={() => setOverlay({ kind: "connection", connId: conn.id })}><Icon name="ph-pencil-simple" /></button>
+          <span style={{ display: "flex" }}>
+            <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Edit" onClick={only(() => setOverlay({ kind: "connection", connId: conn.id }))}><Icon name="ph-pencil-simple" /></button>
             {connected || st?.state === "error" ? (
-              <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Disconnect" onClick={() => void disconnect(conn.id)}><Icon name="ph-plugs" /></button>
+              <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Disconnect" onClick={only(() => void disconnect(conn.id))}><Icon name="ph-plugs" /></button>
             ) : (
-              <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Connect" onClick={() => void connect(conn.id)}><Icon name="ph-plugs-connected" /></button>
+              <button className="icon-btn sm" style={{ width: 22, height: 22, fontSize: 13 }} title="Connect" onClick={only(() => void connect(conn.id))}><Icon name="ph-plugs-connected" /></button>
             )}
           </span>
         ) : (
@@ -155,7 +162,7 @@ function ConnectionNode({ conn }: { conn: Connection }) {
           <div
             {...press(() => openQueues(conn.id))}
             className="hoverable"
-            style={{ height: 26, display: "flex", alignItems: "center", gap: 7, padding: "0 12px 0 42px", cursor: "pointer", background: tab?.kind === "queues" && tab.connId === conn.id ? "var(--sel)" : "transparent" }}
+            style={{ height: 26, display: "flex", alignItems: "center", gap: 7, padding: "0 12px 0 42px", cursor: "pointer", ...rowBg(tab?.kind === "queues" && tab.connId === conn.id ? "var(--sel)" : "transparent") }}
           >
             <Icon name="ph-caret-down" size={11} color="var(--faint)" />
             <Icon name="ph-hard-drives" size={14} color="var(--muted)" />
@@ -175,7 +182,7 @@ function ConnectionNode({ conn }: { conn: Connection }) {
                 key={q.name}
                 {...press(() => (q.access && !q.access.browse ? setOverlay({ kind: "put", connId: conn.id, queue: q.name }) : openBrowse(conn.id, q.name)))}
                 className="hoverable"
-                style={{ height: 25, display: "flex", alignItems: "center", gap: 7, padding: "0 12px 0 74px", cursor: "pointer", background: sel ? "var(--sel)" : "transparent", color: sel ? "var(--accent)" : "var(--text)" }}
+                style={{ height: 25, display: "flex", alignItems: "center", gap: 7, padding: "0 12px 0 74px", cursor: "pointer", ...rowBg(sel ? "var(--sel)" : "transparent"), color: sel ? "var(--accent)" : "var(--text)" }}
               >
                 <Icon name="ph-tray" size={13} color="var(--faint)" />
                 <span className="mono ellipsis" style={{ flex: 1, fontSize: 11.5 }}>{q.name}</span>

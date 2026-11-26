@@ -5,9 +5,15 @@ import { ENV_COLOR, SWATCHES, platformLabel, tlsLabel } from "../../lib/format";
 import { explain } from "../../lib/mqrc";
 import { exportConnectionsToFile, importConnectionsFromFile, pickKeystore } from "../../lib/transfer";
 import type { Connection, Env, MqError, QmgrInfo } from "../../lib/types";
-import { Checkbox, Field, Icon, press, Spinner, Switch } from "../ui";
+import { Checkbox, Field, Icon, press, Spinner, Switch, useFocusOnMount } from "../ui";
 
-export const KEYCHAIN = /Mac/i.test(navigator.userAgent) ? "macOS Keychain" : /Windows/i.test(navigator.userAgent) ? "Windows Credential Manager" : "the system keyring";
+function keychainName(ua: string) {
+  if (/Mac/i.test(ua)) return "macOS Keychain";
+  if (/Windows/i.test(ua)) return "Windows Credential Manager";
+  return "the system keyring";
+}
+
+export const KEYCHAIN = keychainName(navigator.userAgent);
 
 const CIPHERS = [
   ["*TLS13ORHIGHER", "TLS 1.3+ (any)"], ["*TLS12ORHIGHER", "TLS 1.2+ (any)"],
@@ -19,7 +25,7 @@ const CIPHERS = [
 
 type TestState = { s: "idle" } | { s: "testing" } | { s: "ok"; info: QmgrInfo } | { s: "err"; error: MqError };
 
-export default function ConnectionDrawer({ connId }: { connId?: string }) {
+export default function ConnectionDrawer({ connId }: Readonly<{ connId?: string }>) {
   const existing = useApp((s) => s.connections.find((c) => c.id === connId));
   const connections = useApp((s) => s.connections);
   const folders = useMemo(() => [...new Set(connections.map((c) => c.folder).filter(Boolean))], [connections]);
@@ -33,6 +39,9 @@ export default function ConnectionDrawer({ connId }: { connId?: string }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dataDir, setDataDir] = useState("~/.mq-viewer");
   const [touched, setTouched] = useState(false);
+  const nameRef = useFocusOnMount<HTMLInputElement>();
+  // Empty fields mean "use what is saved" — the Tauri side fills them from the keyring.
+  const typedSecrets = () => ({ password: pw || null, keystorePassword: ksPw || null, truststorePassword: tsPw || null });
 
   useEffect(() => {
     // Shown with the home folder abbreviated, as on macOS/Linux.
@@ -59,8 +68,7 @@ export default function ConnectionDrawer({ connId }: { connId?: string }) {
   const runTest = async () => {
     setTest({ s: "testing" });
     try {
-      // Empty fields mean "use what is saved" — the Tauri side fills them from the keyring.
-      const info = await api.test(c, { password: pw || null, keystorePassword: ksPw || null, truststorePassword: tsPw || null });
+      const info = await api.test(c, typedSecrets());
       setTest({ s: "ok", info });
     } catch (e) {
       setTest({ s: "err", error: asMqError(e) });
@@ -72,7 +80,7 @@ export default function ConnectionDrawer({ connId }: { connId?: string }) {
     if (!valid) return;
     try {
       const fresh = { ...c, name: c.name.trim(), host: c.host.trim(), channel: c.channel.trim(), qmgr: c.qmgr.trim() };
-      await saveConnection(fresh, { password: pw || null, keystorePassword: ksPw || null, truststorePassword: tsPw || null });
+      await saveConnection(fresh, typedSecrets());
       setOverlay(null);
       if (!existing) openQueues(fresh.id);
       showToast({ tone: "ok", title: existing ? "Connection saved" : `Added ${fresh.name}`, sub: c.savePassword && (pw || hasSaved) ? `Password stored in ${KEYCHAIN}` : undefined });
@@ -104,7 +112,7 @@ export default function ConnectionDrawer({ connId }: { connId?: string }) {
           <div className="section-title">GENERAL</div>
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 12 }}>
             <Field label="Connection name">
-              <input className={`input${touched && errors.name ? " invalid" : ""}`} autoFocus value={c.name} onChange={(e) => set({ name: e.target.value })} placeholder="payments-prod-01" spellCheck={false} />
+              <input ref={nameRef} className={`input${touched && errors.name ? " invalid" : ""}`} value={c.name} onChange={(e) => set({ name: e.target.value })} placeholder="payments-prod-01" spellCheck={false} />
             </Field>
             <Field label="Folder">
               <div className="input">
@@ -219,29 +227,7 @@ export default function ConnectionDrawer({ connId }: { connId?: string }) {
         </section>
       </div>
 
-      {test.s === "ok" && (
-        <div className="banner ok" style={{ margin: "0 20px 12px" }}>
-          <Icon name="ph-check-circle" size={18} color="var(--ok)" />
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ok)" }}>Connected in {test.info.elapsedMs} ms</div>
-            <div className="mono" style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 3 }}>
-              {[test.info.qmgr, `IBM MQ ${test.info.version}`, `CMDLEVEL ${test.info.cmdLevel}`, platformLabel(test.info.platform), test.info.tlsProtocol ? `${tlsLabel(test.info.tlsProtocol)} negotiated` : null].filter(Boolean).join(" · ")}
-            </div>
-          </div>
-        </div>
-      )}
-      {test.s === "err" && (
-        <div className="banner err" style={{ margin: "0 20px 12px" }}>
-          <Icon name="ph-warning-octagon" size={18} color="var(--err)" />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--err)" }}>{test.error.code ? `MQRC ${test.error.code} · ` : ""}{test.error.name}</div>
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3, lineHeight: 1.45 }}>
-              {explain(test.error).desc}
-              {test.error.detail && <div className="mono" style={{ fontSize: 11, marginTop: 4, wordBreak: "break-word" }}>{test.error.detail}</div>}
-            </div>
-          </div>
-        </div>
-      )}
+      <TestResult test={test} />
 
       <div style={{ height: 60, flex: "none", display: "flex", alignItems: "center", gap: 8, padding: "0 20px", borderTop: "1px solid var(--line)" }}>
         {existing && (confirmDelete ? (
@@ -265,6 +251,38 @@ export default function ConnectionDrawer({ connId }: { connId?: string }) {
         </button>
         <button className="btn outline lg" onClick={() => setOverlay(null)}>Cancel</button>
         <button className="btn primary lg" style={{ padding: "0 16px" }} onClick={() => void save()}>Save</button>
+      </div>
+    </div>
+  );
+}
+
+/** Outcome of "Test connection": the queue manager that answered, or why it did not. */
+function TestResult({ test }: Readonly<{ test: TestState }>) {
+  if (test.s === "ok") {
+    const { info } = test;
+    const tls = info.tlsProtocol ? `${tlsLabel(info.tlsProtocol)} negotiated` : null;
+    return (
+      <div className="banner ok" style={{ margin: "0 20px 12px" }}>
+        <Icon name="ph-check-circle" size={18} color="var(--ok)" />
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ok)" }}>Connected in {info.elapsedMs} ms</div>
+          <div className="mono" style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 3 }}>
+            {[info.qmgr, `IBM MQ ${info.version}`, `CMDLEVEL ${info.cmdLevel}`, platformLabel(info.platform), tls].filter(Boolean).join(" · ")}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (test.s !== "err") return null;
+  return (
+    <div className="banner err" style={{ margin: "0 20px 12px" }}>
+      <Icon name="ph-warning-octagon" size={18} color="var(--err)" />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--err)" }}>{test.error.code ? `MQRC ${test.error.code} · ` : ""}{test.error.name}</div>
+        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3, lineHeight: 1.45 }}>
+          {explain(test.error).desc}
+          {test.error.detail && <div className="mono" style={{ fontSize: 11, marginTop: 4, wordBreak: "break-word" }}>{test.error.detail}</div>}
+        </div>
       </div>
     </div>
   );

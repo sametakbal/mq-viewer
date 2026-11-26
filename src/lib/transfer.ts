@@ -51,9 +51,11 @@ export async function exportMessages(queue: string, messages: Message[]) {
   useApp.getState().showToast({ tone: "ok", title: `Exported ${messages.length} message${messages.length === 1 ? "" : "s"}`, sub: path });
 }
 
+const PAYLOAD_EXT: Partial<Record<Message["kind"], string>> = { json: "json", xml: "xml", text: "txt" };
+
 export async function savePayload(m: Message) {
   if (!inTauri) return notifyBrowserOnly();
-  const ext = m.kind === "json" ? "json" : m.kind === "xml" ? "xml" : m.kind === "text" ? "txt" : "bin";
+  const ext = PAYLOAD_EXT[m.kind] ?? "bin";
   const path = await pickSave(`${m.msgId.slice(-16)}.${ext}`, [{ name: ext.toUpperCase(), extensions: [ext] }]);
   if (!path) return;
   await files.writeBase64(path, m.base64);

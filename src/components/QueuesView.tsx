@@ -3,7 +3,7 @@ import { connOf, useApp, type Tab } from "../state";
 import { clock, n, wildcard } from "../lib/format";
 import type { MqError, QueueInfo } from "../lib/types";
 import ErrorView from "./ErrorView";
-import { Empty, Icon, Segmented, Spinner, Switch } from "./ui";
+import { Empty, Icon, press, Segmented, Spinner } from "./ui";
 
 type TypeFilter = "All" | "Local" | "Alias" | "Remote" | "Model";
 
@@ -17,7 +17,7 @@ function note(q: QueueInfo): { text: string; color: string } | null {
 
 const ICON: Record<string, string> = { Alias: "ph-arrow-bend-down-right", Remote: "ph-globe-simple", Model: "ph-copy-simple", Cluster: "ph-share-network" };
 
-export default function QueuesView({ tab }: { tab: Tab }) {
+export default function QueuesView({ tab }: Readonly<{ tab: Tab }>) {
   const st = useApp((s) => s.status[tab.connId]);
   const conn = useApp((s) => connOf(s, tab.connId));
   const { loadQueues, openBrowse, setOverlay, removeQueue } = useApp.getState();
@@ -66,14 +66,13 @@ export default function QueuesView({ tab }: { tab: Tab }) {
           <Icon name="ph-magnifying-glass" size={14} color="var(--faint)" />
           <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by name, e.g. PAYMENTS.*" spellCheck={false} />
         </div>
-        <div role="presentation" onClick={() => setHideSys(!hideSys)} style={{ height: 30, display: "flex", alignItems: "center", gap: 8, padding: "0 10px", border: "1px solid var(--line2)", borderRadius: 5, cursor: "pointer", fontSize: 12 }}>
-          <Switch on={hideSys} onChange={setHideSys} />Hide SYSTEM.*
+        <div {...press(() => setHideSys(!hideSys), "switch")} aria-checked={hideSys} style={{ height: 30, display: "flex", alignItems: "center", gap: 8, padding: "0 10px", border: "1px solid var(--line2)", borderRadius: 5, cursor: "pointer", fontSize: 12 }}>
+          <span className={`switch${hideSys ? " on" : ""}`} />Hide SYSTEM.*
         </div>
         <Segmented<TypeFilter> options={(["All", "Local", "Alias", "Remote", "Model"] as const).map((k) => ({ value: k, label: k }))} value={type} onChange={setType} />
         <div className="spacer" />
         <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--muted)" }}>
-          <span style={{ width: 10, height: 4, borderRadius: 2, background: "var(--warn)" }} />≥ 70%
-          <span style={{ width: 10, height: 4, borderRadius: 2, background: "var(--err)", marginLeft: 6 }} />≥ 85%
+          <span style={{ width: 10, height: 4, borderRadius: 2, background: "var(--warn)" }} />≥ 70%<span style={{ width: 10, height: 4, borderRadius: 2, background: "var(--err)", marginLeft: 6 }} />≥ 85%
         </span>
       </div>
       <div className="q-grid col-head" style={{ height: 30, flex: "none", borderBottom: "1px solid var(--line)", background: "var(--panel)" }}>
@@ -114,7 +113,7 @@ export default function QueuesView({ tab }: { tab: Tab }) {
 
 const RIGHTS = [["browse", "browse"], ["put", "put"], ["get", "get"]] as const;
 
-function AddQueue({ connId }: { connId: string }) {
+function AddQueue({ connId }: Readonly<{ connId: string }>) {
   const addQueue = useApp((s) => s.addQueue);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -140,42 +139,61 @@ function AddQueue({ connId }: { connId: string }) {
   );
 }
 
-function QueueRow({ q, onOpen, onPut, onRemove }: { q: QueueInfo; onOpen: () => void; onPut: () => void; onRemove?: () => void }) {
-  const has = q.depth != null && !!q.maxDepth;
-  const pct = has ? Math.round((q.depth! / q.maxDepth!) * 100) : 0;
-  const col = pct >= 85 ? "var(--err)" : pct >= 70 ? "var(--warn)" : "var(--accent)";
+/** Queue name with its type icon, what this user may do on it (probed queues) and a note worth seeing. */
+function NameCell({ q }: Readonly<{ q: QueueInfo }>) {
   const nt = note(q);
+  return (
+    <span style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+      <Icon name={ICON[q.type] ?? "ph-tray"} size={15} color="var(--faint)" />
+      <span className="mono" style={{ fontSize: 12 }}>{q.name}</span>
+      {q.access && (
+        <span style={{ display: "flex", gap: 4 }}>
+          {RIGHTS.filter(([k]) => q.access![k]).map(([k, label]) => (
+            <span key={k} style={{ fontSize: 10.5, padding: "1px 6px", borderRadius: 3, border: "1px solid var(--line)", color: "var(--muted)" }}>{label}</span>
+          ))}
+        </span>
+      )}
+      {nt && <span className="ellipsis" style={{ fontSize: 11.5, color: nt.color }}>{nt.text}</span>}
+    </span>
+  );
+}
+
+/** Fill level colour: red from 85%, amber from 70%, else `low`. */
+function levelColor(pct: number, low: string) {
+  if (pct >= 85) return "var(--err)";
+  if (pct >= 70) return "var(--warn)";
+  return low;
+}
+
+/** Depth as a share of max depth: a bar and the percentage, or the target of a queue that has no depth. */
+function DepthCell({ q, pct }: Readonly<{ q: QueueInfo; pct: number }>) {
+  if (q.depth == null || !q.maxDepth) {
+    return <span className="mono ellipsis" style={{ fontSize: 11.5, color: "var(--faint)" }}>{q.target ? `→ ${q.target}` : ""}</span>;
+  }
+  const col = levelColor(pct, "var(--accent)");
+  return (
+    <>
+      <span style={{ flex: 1, height: 6, borderRadius: 3, background: "var(--raised)", border: "1px solid var(--line)", overflow: "hidden" }}>
+        <span style={{ display: "block", height: "100%", width: `${Math.max(pct, q.depth > 0 ? 1 : 0)}%`, background: col }} />
+      </span>
+      <span className="mono" style={{ width: 36, textAlign: "right", fontSize: 11, color: pct >= 70 ? col : "var(--muted)" }}>{pct}%</span>
+    </>
+  );
+}
+
+function QueueRow({ q, onOpen, onPut, onRemove }: Readonly<{ q: QueueInfo; onOpen: () => void; onPut: () => void; onRemove?: () => void }>) {
+  const pct = q.depth != null && q.maxDepth ? Math.round((q.depth / q.maxDepth) * 100) : 0;
   // Probed queues say what is allowed; a PCF list does not, so go by the queue type.
   const browsable = q.access ? q.access.browse : q.type === "Local" || q.type === "Alias";
   const putOnly = !!q.access && !q.access.browse && q.access.put;
   return (
     <div className="q-grid hoverable" style={{ height: 36, borderBottom: "1px solid var(--line-soft)", fontSize: 12.5 }} onDoubleClick={() => browsable && onOpen()}>
-      <span style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
-        <Icon name={ICON[q.type] ?? "ph-tray"} size={15} color="var(--faint)" />
-        <span className="mono" style={{ fontSize: 12 }}>{q.name}</span>
-        {q.access && (
-          <span style={{ display: "flex", gap: 4 }}>
-            {RIGHTS.filter(([k]) => q.access![k]).map(([k, label]) => (
-              <span key={k} style={{ fontSize: 10.5, padding: "1px 6px", borderRadius: 3, border: "1px solid var(--line)", color: "var(--muted)" }}>{label}</span>
-            ))}
-          </span>
-        )}
-        {nt && <span className="ellipsis" style={{ fontSize: 11.5, color: nt.color }}>{nt.text}</span>}
-      </span>
+      <NameCell q={q} />
       <span><span style={{ fontSize: 11, padding: "2px 7px", borderRadius: 3, background: "var(--raised)", border: "1px solid var(--line)", color: "var(--muted)" }}>{q.type}</span></span>
       <span style={{ display: "flex", alignItems: "center", gap: 10, paddingRight: 28 }}>
-        {q.depth != null && has ? (
-          <>
-            <span style={{ flex: 1, height: 6, borderRadius: 3, background: "var(--raised)", border: "1px solid var(--line)", overflow: "hidden" }}>
-              <span style={{ display: "block", height: "100%", width: `${Math.max(pct, q.depth > 0 ? 1 : 0)}%`, background: col }} />
-            </span>
-            <span className="mono" style={{ width: 36, textAlign: "right", fontSize: 11, color: pct >= 70 ? col : "var(--muted)" }}>{pct}%</span>
-          </>
-        ) : (
-          <span className="mono ellipsis" style={{ fontSize: 11.5, color: "var(--faint)" }}>{q.target ? `→ ${q.target}` : ""}</span>
-        )}
+        <DepthCell q={q} pct={pct} />
       </span>
-      <span className="mono" style={{ textAlign: "right", fontSize: 12, color: pct >= 85 ? "var(--err)" : pct >= 70 ? "var(--warn)" : "var(--text)" }}>{q.depth == null ? "—" : n(q.depth)}</span>
+      <span className="mono" style={{ textAlign: "right", fontSize: 12, color: levelColor(pct, "var(--text)") }}>{q.depth == null ? "—" : n(q.depth)}</span>
       <span className="mono" style={{ textAlign: "right", fontSize: 12, color: "var(--muted)" }}>{q.maxDepth == null ? "—" : n(q.maxDepth)}</span>
       <span className="mono" style={{ textAlign: "right", fontSize: 12, color: q.ipprocs === 0 && (q.depth ?? 0) > 0 ? "var(--err)" : "var(--text)" }}>{q.ipprocs ?? "—"}</span>
       <span className="mono" style={{ textAlign: "right", fontSize: 12 }}>{q.opprocs ?? "—"}</span>

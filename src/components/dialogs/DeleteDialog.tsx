@@ -1,34 +1,37 @@
 import { useState } from "react";
 import { connOf, useApp, type Overlay } from "../../state";
 import { api, asMqError } from "../../lib/rpc";
-import { n, timeOf } from "../../lib/format";
+import { n, plural, timeOf } from "../../lib/format";
+import { errText } from "../../lib/mqrc";
 import { exportMessages } from "../../lib/transfer";
 import type { Message } from "../../lib/types";
-import { Icon, Spinner } from "../ui";
+import { Icon, Spinner, useFocusOnMount } from "../ui";
 
 const NONE: Message[] = [];
 
-export default function DeleteDialog({ overlay }: { overlay: Extract<Overlay, { kind: "delete" }> }) {
+export default function DeleteDialog({ overlay }: Readonly<{ overlay: Extract<Overlay, { kind: "delete" }> }>) {
   const conn = useApp((s) => connOf(s, overlay.connId));
   const tab = useApp((s) => s.tabs.find((t) => t.kind === "browse" && t.connId === overlay.connId && t.queue === overlay.queue));
   const loaded = useApp((s) => (tab ? s.browse[tab.id]?.messages : undefined)) ?? NONE;
   const { setOverlay, showToast, refreshBrowse, patchBrowse, loadQueues } = useApp.getState();
   const [busy, setBusy] = useState(false);
+  const confirmRef = useFocusOnMount<HTMLButtonElement>();
 
   if (!conn) return null;
   const ids = overlay.msgIds;
   const items = ids.map((id) => loaded.find((m) => m.msgId === id) ?? { msgId: id, seq: 0, putTime: null });
-  const label = `${n(ids.length)} message${ids.length === 1 ? "" : "s"}`;
+  const label = `${n(ids.length)} ${ids.length === 1 ? "message" : "messages"}`;
 
   const run = async () => {
     setBusy(true);
     try {
       const r = await api.deleteMessages(conn.id, overlay.queue, ids);
       setOverlay(null);
+      const gone = r.notFound.length ? ` · ${r.notFound.length} already gone` : "";
       showToast({
         tone: r.notFound.length ? "err" : "ok",
-        title: `Deleted ${n(r.deleted)} message${r.deleted === 1 ? "" : "s"}`,
-        sub: `from ${overlay.queue} · depth now ${n(r.depth)}${r.notFound.length ? ` · ${r.notFound.length} already gone` : ""}`,
+        title: `Deleted ${plural(r.deleted, "message")}`,
+        sub: `from ${overlay.queue} · depth now ${n(r.depth)}${gone}`,
       });
       if (tab) {
         patchBrowse(tab.id, (b) => ({ checked: Object.fromEntries(Object.keys(b.checked).filter((k) => !ids.includes(k)).map((k) => [k, true as const])) }));
@@ -37,7 +40,7 @@ export default function DeleteDialog({ overlay }: { overlay: Extract<Overlay, { 
       void loadQueues(conn.id);
     } catch (e) {
       const err = asMqError(e);
-      showToast({ tone: "err", title: "Delete failed — nothing was removed", sub: `${err.code ? `MQRC ${err.code} ` : ""}${err.name}` });
+      showToast({ tone: "err", title: "Delete failed — nothing was removed", sub: errText(err) });
       setBusy(false);
     }
   };
@@ -75,7 +78,7 @@ export default function DeleteDialog({ overlay }: { overlay: Extract<Overlay, { 
         </button>
         <div className="spacer" />
         <button className="btn lg" style={{ background: "var(--panel)" }} onClick={() => setOverlay(null)}>Cancel</button>
-        <button className="btn prod lg" autoFocus onClick={() => void run()} disabled={busy}>
+        <button ref={confirmRef} className="btn prod lg" onClick={() => void run()} disabled={busy}>
           {busy ? <Spinner /> : <Icon name="ph-trash" />}Delete {label}
         </button>
       </div>

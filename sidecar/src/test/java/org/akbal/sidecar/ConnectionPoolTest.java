@@ -127,7 +127,7 @@ class ConnectionPoolTest {
         try (MockedStatic<TlsFactory> tls = mockStatic(TlsFactory.class)) {
             tls.when(() -> TlsFactory.create(any(), any())).thenAnswer(inv -> {
                 TlsFactory.Session s = inv.getArgument(1);
-                s.serverChain = List.of(cert);
+                s.serverChain.set(List.of(cert));
                 return mock(SSLSocketFactory.class);
             });
             tls.when(() -> TlsFactory.describe(any())).thenReturn(described);

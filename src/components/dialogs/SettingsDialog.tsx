@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useApp } from "../../state";
 import { secretKey, secrets, store } from "../../lib/rpc";
 import type { Interval, Theme } from "../../lib/types";
-import { Icon, press, Segmented, Switch } from "../ui";
+import { Icon, press, Segmented } from "../ui";
 import { KEYCHAIN } from "./ConnectionDrawer";
 
 const CCSIDS: [number, string][] = [
@@ -10,7 +10,7 @@ const CCSIDS: [number, string][] = [
   [37, "EBCDIC US/Canada"], [500, "EBCDIC International"], [1026, "EBCDIC Turkish"],
 ];
 
-function Row({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
+function Row({ title, sub, children }: Readonly<{ title: string; sub: string; children: ReactNode }>) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "200px minmax(0,1fr)", gap: 20, alignItems: "center", padding: "16px 0", borderBottom: "1px solid var(--line-soft)" }}>
       <div><div style={{ fontSize: 13, fontWeight: 500 }}>{title}</div><div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 2 }}>{sub}</div></div>
@@ -34,9 +34,8 @@ export default function SettingsDialog() {
   };
 
   const forgetAll = async () => {
-    for (const c of saved) {
-      await Promise.all([secrets.delete(secretKey.password(c.id)), secrets.delete(secretKey.keystore(c.id)), secrets.delete(secretKey.truststore(c.id))]).catch(() => undefined);
-    }
+    await Promise.all(saved.flatMap((c) => [secretKey.password(c.id), secretKey.keystore(c.id), secretKey.truststore(c.id)])
+      .map((key) => secrets.delete(key).catch(() => undefined)));
     // Live connections keep working; the next connect will need the password again.
     const updated = connections.map((c) => (c.savePassword ? { ...c, savePassword: false } : c));
     useApp.setState({ connections: updated });
@@ -89,8 +88,8 @@ export default function SettingsDialog() {
           </select>
         </Row>
         <Row title="Control characters" sub="CR, LF, TAB, SOH, STX, ETX… in payloads">
-          <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12.5, cursor: "pointer" }} role="presentation" onClick={() => void saveSettings({ showControlChars: !settings.showControlChars })}>
-            <Switch on={settings.showControlChars} onChange={(v) => void saveSettings({ showControlChars: v })} />
+          <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12.5, cursor: "pointer" }} {...press(() => void saveSettings({ showControlChars: !settings.showControlChars }), "switch")} aria-checked={settings.showControlChars}>
+            <span className={`switch${settings.showControlChars ? " on" : ""}`} />
             Show as markers
             <span className="mono" style={{ fontSize: 11, color: "var(--faint)" }}>e.g. A<span style={{ color: "var(--warn)" }}>[SOH]</span>B<span>[CR][LF]</span> · ␍␊ in the list</span>
           </div>

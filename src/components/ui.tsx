@@ -1,4 +1,5 @@
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { ENV_COLOR } from "../lib/format";
 import type { Env } from "../lib/types";
 import type { ConnState } from "../state";
 
@@ -13,13 +14,14 @@ export const Spinner = ({ size = 14 }: { size?: number }) => (
 );
 
 export const EnvBadge = ({ env }: { env: Env }) => {
-  const bg = env === "PROD" ? "var(--prod)" : env === "TEST" ? "var(--warn)" : "var(--ok)";
-  return <span className="env-badge" style={{ background: bg, color: env === "PROD" ? "#fff" : "var(--accent-ink)" }}>{env}</span>;
+  return <span className="env-badge" style={{ background: ENV_COLOR[env], color: env === "PROD" ? "#fff" : "var(--accent-ink)" }}>{env}</span>;
 };
+
+const DOT_COLOR: Partial<Record<ConnState, string>> = { connected: "var(--ok)", connecting: "var(--warn)", error: "var(--err)" };
 
 /** Status dot: filled when connected/connecting/error, hollow when disconnected. */
 export const StatusDot = ({ state, size = 8 }: { state: ConnState | undefined; size?: number }) => {
-  const c = state === "connected" ? "var(--ok)" : state === "connecting" ? "var(--warn)" : state === "error" ? "var(--err)" : null;
+  const c = (state && DOT_COLOR[state]) ?? null;
   return (
     <span
       style={{
@@ -53,21 +55,37 @@ export function press<E extends HTMLElement = HTMLElement>(onClick: (e: MouseEve
   };
 }
 
+/** A ref that focuses its element once, right after it mounts (instead of the autoFocus attribute). */
+export function useFocusOnMount<T extends HTMLElement>(enabled = true) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    if (enabled) ref.current?.focus();
+    // Only on mount: later changes to `enabled` must not pull focus back.
+  }, []);
+  return ref;
+}
+
+/** Resting background for a `.hoverable` row (an inline background would hide the hover colour). */
+export const rowBg = (background: string) => ({ "--row-bg": background }) as CSSProperties;
+
 export const Switch = ({ on, onChange, large }: { on: boolean; onChange: (v: boolean) => void; large?: boolean }) => (
   <span className={`switch${on ? " on" : ""}${large ? " lg" : ""}`} aria-checked={on} {...press((e) => { e.stopPropagation(); onChange(!on); }, "switch")} />
 );
 
-export const Checkbox = ({ on, mixed, large }: { on: boolean; mixed?: boolean; large?: boolean }) => (
-  <span className={`checkbox${on ? " on" : mixed ? " mixed" : ""}${large ? " lg" : ""}`} />
-);
+export const Checkbox = ({ on, mixed, large }: { on: boolean; mixed?: boolean; large?: boolean }) => {
+  let mark = "";
+  if (on) mark = " on";
+  else if (mixed) mark = " mixed";
+  return <span className={`checkbox${mark}${large ? " lg" : ""}`} />;
+};
 
-export function Segmented<T extends string | number>({ options, value, onChange, mono, fill }: {
+export function Segmented<T extends string | number>({ options, value, onChange, mono, fill }: Readonly<{
   options: { value: T; label: ReactNode; disabled?: boolean }[];
   value: T;
   onChange: (v: T) => void;
   mono?: boolean;
   fill?: boolean;
-}) {
+}>) {
   return (
     <div className={`segmented${mono ? " mono" : ""}${fill ? " fill" : ""}`}>
       {options.map((o) => (
@@ -92,7 +110,7 @@ export const Field = ({ label, children, style }: { label: ReactNode; children: 
   </label>
 );
 
-export function Empty({ icon, title, children, actions }: { icon: string; title: ReactNode; children?: ReactNode; actions?: ReactNode }) {
+export function Empty({ icon, title, children, actions }: Readonly<{ icon: string; title: ReactNode; children?: ReactNode; actions?: ReactNode }>) {
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, textAlign: "center", padding: 24 }}>
       <div style={{ width: 56, height: 56, borderRadius: 12, background: "var(--raised)", border: "1px solid var(--line)", display: "grid", placeItems: "center", fontSize: 28, color: "var(--muted)" }}>

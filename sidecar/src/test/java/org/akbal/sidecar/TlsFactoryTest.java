@@ -97,10 +97,15 @@ class TlsFactoryTest {
         }
     }
 
-    private static void awaitProtocol(TlsFactory.Session s) throws InterruptedException {
-        for (int i = 0; i < 100 && s.protocol == null; i++) {
-            Thread.sleep(20);
-        }
+    /**
+     * Handshakes and waits until the handshake listeners have run. Listeners are called in the order they were
+     * added, so once ours (added after the factory's) has run, the session holds the negotiated protocol.
+     */
+    private static void handshake(SSLSocket s) throws Exception {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        s.addHandshakeCompletedListener(e -> done.complete(null));
+        s.startHandshake();
+        done.get(5, TimeUnit.SECONDS);
     }
 
     @Test
@@ -110,12 +115,11 @@ class TlsFactoryTest {
             SSLSocketFactory f = TlsFactory.create(tls(res("client.p12"), res("trust.jks"), label), session);
             try (Server server = new Server("server.p12");
                  SSLSocket s = (SSLSocket) f.createSocket("localhost", server.port())) {
-                s.startHandshake();
+                handshake(s);
                 String dn = server.clientDn.get(5, TimeUnit.SECONDS);
                 assertEquals(label.equals("client") ? "CN=MQ Client" : "CN=Other Client", dn);
-                awaitProtocol(session);
                 assertTrue(session.trusted);
-                assertEquals(2, session.serverChain.size());
+                assertEquals(2, session.serverChain.get().size());
                 assertTrue(session.protocol.startsWith("TLS"));
                 assertNotNull(session.cipher);
                 assertNotNull(session.trustStore);
@@ -158,40 +162,40 @@ class TlsFactoryTest {
         TlsFactory.Session s = new TlsFactory.Session();
         s.trustStore = trust;
         s.trusted = true;
-        s.serverChain = List.of(server[0]);
+        s.serverChain.set(List.of(server[0]));
         assertEquals(List.of(
                 new Errors.CertInfo("Server", "CN=localhost", "CN=Test CA", "Trusted"),
                 new Errors.CertInfo("Issuer", "CN=Test CA", "CN=Test CA", "In truststore")), TlsFactory.describe(s));
 
-        s.serverChain = List.of(server);
+        s.serverChain.set(List.of(server));
         assertEquals("In truststore", TlsFactory.describe(s).get(1).status());
 
-        s.serverChain = List.of(leaf);
+        s.serverChain.set(List.of(leaf));
         assertEquals("Trusted", TlsFactory.describe(s).get(1).status());
 
         s.trusted = false;
         s.trustStore = null;
-        s.serverChain = List.of(leaf[0]);
+        s.serverChain.set(List.of(leaf[0]));
         assertEquals(new Errors.CertInfo("Issuer", "CN=Rogue CA", "CN=Rogue CA", "Not verified"), TlsFactory.describe(s).get(1));
         s.trusted = true;
         assertEquals("Trusted", TlsFactory.describe(s).get(1).status());
 
         // A chain of a non-root intermediate gets the missing issuer as "Root".
-        s.serverChain = List.of(server[0], server[0]);
+        s.serverChain.set(List.of(server[0], server[0]));
         assertEquals("Root", TlsFactory.describe(s).get(2).role());
         assertEquals("Intermediate", TlsFactory.describe(s).get(1).role());
 
         // Truststores that cannot be read count as not containing anything.
         s.trustStore = KeyStore.getInstance("PKCS12");
         s.trusted = false;
-        s.serverChain = List.of(server[0], server[1]);
+        s.serverChain.set(List.of(server[0], server[1]));
         List<Errors.CertInfo> d = TlsFactory.describe(s);
         assertEquals("Not in truststore", d.get(1).status());
 
-        s.serverChain = List.of(leaf[0]);
+        s.serverChain.set(List.of(leaf[0]));
         assertEquals("Not verified", TlsFactory.describe(s).get(1).status());
 
-        s.serverChain = List.of();
+        s.serverChain.set(List.of());
         assertTrue(TlsFactory.describe(s).isEmpty());
     }
 

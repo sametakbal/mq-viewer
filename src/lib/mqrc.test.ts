@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explain, logLine, short } from "./mqrc";
+import { errText, explain, logLine, short } from "./mqrc";
 
 const err = (code: number, name: string, message = "msg", detail?: string) => ({ code, name, cc: 2, message, detail });
 
@@ -33,5 +33,12 @@ describe("logLine / short", () => {
   it("shows code and name without the MQRC_ prefix", () => {
     expect(short(err(2085, "MQRC_UNKNOWN_OBJECT_NAME"))).toBe("2085 UNKNOWN_OBJECT_NAME");
     expect(short(err(0, "UNEXPECTED"))).toBe("UNEXPECTED");
+  });
+});
+
+describe("errText", () => {
+  it("prefixes the reason code when there is one", () => {
+    expect(errText({ code: 2035, cc: 2, name: "MQRC_NOT_AUTHORIZED", message: "" })).toBe("MQRC 2035 MQRC_NOT_AUTHORIZED");
+    expect(errText({ code: 0, cc: 2, name: "UNEXPECTED", message: "" })).toBe("UNEXPECTED");
   });
 });

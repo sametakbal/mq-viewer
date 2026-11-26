@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { useApp } from "../../state";
 import { n } from "../../lib/format";
-import { Icon, press, StatusDot } from "../ui";
+import { Icon, press, StatusDot, useFocusOnMount } from "../ui";
 import { draftConnId, sendDraft } from "../../lib/drafts";
+import type { Connection } from "../../lib/types";
 
 interface Item {
   key: string;
@@ -12,6 +13,62 @@ interface Item {
   run: () => void;
 }
 
+type State = ReturnType<typeof useApp.getState>;
+/** Wraps an action so that it closes the palette first. */
+type Close = (fn: () => void) => () => void;
+
+/** Drafts with a queue whose name or queue matches; PROD targets open in Put message instead of sending straight away. */
+function draftItems(s: State, query: string, close: Close): Item[] {
+  const out: Item[] = [];
+  for (const t of s.templates) {
+    if (!t.queue || (query && !t.name.toUpperCase().includes(query) && !t.queue.includes(query))) continue;
+    const queue = t.queue;
+    const cid = draftConnId(t);
+    const prod = s.connections.find((c) => c.id === cid)?.env === "PROD";
+    out.push({
+      key: `draft/${t.name}`,
+      icon: prod ? "ph-note-pencil" : "ph-paper-plane-tilt",
+      label: prod ? `Open draft ${t.name}` : `Send draft ${t.name}`,
+      meta: prod ? `→ ${queue} · PROD` : `→ ${queue}`,
+      run: close(() => (prod && cid ? s.setOverlay({ kind: "put", connId: cid, queue, draftName: t.name }) : void sendDraft(t))),
+    });
+  }
+  return out;
+}
+
+/** A connection's matching queues, the connection itself, and a queue typed by exact name. */
+function connectionItems(s: State, c: Connection, query: string, close: Close): Item[] {
+  const out: Item[] = [];
+  const st = s.status[c.id];
+  for (const qi of st?.queues ?? []) {
+    if (qi.type === "Model" || (qi.name.startsWith("SYSTEM.") && !query.startsWith("SYSTEM"))) continue;
+    if (query && !qi.name.includes(query)) continue;
+    const detail = qi.depth == null ? qi.type : n(qi.depth);
+    out.push({ key: `${c.id}/${qi.name}`, icon: "ph-tray", label: qi.name, meta: `${c.name} · ${detail}`, run: close(() => s.openBrowse(c.id, qi.name)) });
+  }
+  if (!query || c.name.toUpperCase().includes(query) || c.qmgr.toUpperCase().includes(query)) {
+    out.push({ key: c.id, icon: "ph-hard-drives", label: c.name, meta: `${c.qmgr} · ${c.host}:${c.port}`, run: close(() => s.openQueues(c.id)) });
+  }
+  // Exact queue names typed by hand, for users without PCF access to list queues.
+  const listed = (st?.queues ?? []).some((x) => x.name === query);
+  if (query.includes(".") && st?.state === "connected" && !listed && /^[A-Z0-9._/%]+$/.test(query)) {
+    out.push({ key: `${c.id}/open/${query}`, icon: "ph-eye", label: `Browse ${query}`, meta: c.name, run: close(() => s.openBrowse(c.id, query)) });
+  }
+  return out;
+}
+
+/** Loaded messages whose MsgId or CorrelId contains the query (at least 6 characters, so it means something). */
+function messageItems(s: State, query: string, close: Close): Item[] {
+  if (query.length < 6) return [];
+  return s.tabs.flatMap((t) =>
+    (s.browse[t.id]?.messages ?? [])
+      .filter((m) => m.msgId.includes(query) || m.correlId.includes(query))
+      .map((m) => ({
+        key: `${t.id}/${m.msgId}`, icon: "ph-envelope-simple", label: m.msgId, meta: `#${m.seq} in ${t.queue}`,
+        run: close(() => { s.activate(t.id); s.patchBrowse(t.id, { selected: m.msgId, detailClosed: false, search: "" }); }),
+      })));
+}
+
 /** Ctrl+K: jump to queues of connected queue managers, connections, or loaded messages by MsgId/CorrelId. */
 export default function CommandPalette() {
   const connections = useApp((s) => s.connections);
@@ -19,56 +76,24 @@ export default function CommandPalette() {
   const tabs = useApp((s) => s.tabs);
   const browse = useApp((s) => s.browse);
   const drafts = useApp((s) => s.templates);
-  const { openBrowse, openQueues, setOverlay, patchBrowse, activate } = useApp.getState();
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
+  const inputRef = useFocusOnMount<HTMLInputElement>();
 
   const items = useMemo(() => {
     const query = q.trim().toUpperCase();
-    const out: Item[] = [];
-    const close = (fn: () => void) => () => {
-      setOverlay(null);
+    const s = useApp.getState();
+    const close: Close = (fn) => () => {
+      s.setOverlay(null);
       fn();
     };
-    for (const t of drafts) {
-      if (!t.queue || (query && !t.name.toUpperCase().includes(query) && !t.queue.includes(query))) continue;
-      // PROD targets open in Put message instead of sending straight away.
-      const cid = draftConnId(t);
-      const prod = connections.find((c) => c.id === cid)?.env === "PROD";
-      out.push({
-        key: `draft/${t.name}`, icon: prod ? "ph-note-pencil" : "ph-paper-plane-tilt", label: prod ? `Open draft ${t.name}` : `Send draft ${t.name}`, meta: `→ ${t.queue}${prod ? " · PROD" : ""}`,
-        run: close(() => (prod && cid ? setOverlay({ kind: "put", connId: cid, queue: t.queue!, draftName: t.name }) : void sendDraft(t))),
-      });
-    }
-    for (const c of connections) {
-      const st = status[c.id];
-      for (const qi of st?.queues ?? []) {
-        if (qi.type === "Model" || (qi.name.startsWith("SYSTEM.") && !query.startsWith("SYSTEM"))) continue;
-        if (query && !qi.name.includes(query)) continue;
-        out.push({ key: `${c.id}/${qi.name}`, icon: "ph-tray", label: qi.name, meta: `${c.name}${qi.depth != null ? ` · ${n(qi.depth)}` : ` · ${qi.type}`}`, run: close(() => openBrowse(c.id, qi.name)) });
-      }
-      if (!query || c.name.toUpperCase().includes(query) || c.qmgr.toUpperCase().includes(query)) {
-        out.push({ key: c.id, icon: "ph-hard-drives", label: c.name, meta: `${c.qmgr} · ${c.host}:${c.port}`, run: close(() => openQueues(c.id)) });
-      }
-      // Exact queue names typed by hand, for users without PCF access to list queues.
-      if (query.includes(".") && st?.state === "connected" && !(st.queues ?? []).some((x) => x.name === query) && /^[A-Z0-9._/%]+$/.test(query)) {
-        out.push({ key: `${c.id}/open/${query}`, icon: "ph-eye", label: `Browse ${query}`, meta: c.name, run: close(() => openBrowse(c.id, query)) });
-      }
-    }
-    if (query.length >= 6) {
-      for (const t of tabs) {
-        for (const m of browse[t.id]?.messages ?? []) {
-          if (m.msgId.includes(query) || m.correlId.includes(query)) {
-            out.push({
-              key: `${t.id}/${m.msgId}`, icon: "ph-envelope-simple", label: m.msgId, meta: `#${m.seq} in ${t.queue}`,
-              run: close(() => { activate(t.id); patchBrowse(t.id, { selected: m.msgId, detailClosed: false, search: "" }); }),
-            });
-          }
-        }
-      }
-    }
-    return out.slice(0, 60);
-  }, [q, drafts, connections, status, tabs, browse, openBrowse, openQueues, setOverlay, patchBrowse, activate]);
+    return [
+      ...draftItems(s, query, close),
+      ...s.connections.flatMap((c) => connectionItems(s, c, query, close)),
+      ...messageItems(s, query, close),
+    ].slice(0, 60);
+    // The store slices are listed so the list follows them; the rest is read from getState().
+  }, [q, drafts, connections, status, tabs, browse]);
 
   const sel = Math.min(idx, items.length - 1);
 
@@ -77,7 +102,7 @@ export default function CommandPalette() {
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 16px", height: 50, borderBottom: "1px solid var(--line)" }}>
         <Icon name="ph-magnifying-glass" size={18} color="var(--muted)" />
         <input
-          autoFocus
+          ref={inputRef}
           value={q}
           onChange={(e) => { setQ(e.target.value); setIdx(0); }}
           onKeyDown={(e) => {

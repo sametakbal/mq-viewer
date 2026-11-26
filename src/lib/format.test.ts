@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  b64ToBytes, bytes, bytesToB64, clock, copyText, correlShow, dateOf, idTail, idText, isZeroId, matcher, n, platformLabel,
+  b64ToBytes, bytes, bytesToB64, clock, copyText, correlShow, dateOf, idTail, idText, isZeroId, matcher, n, platformLabel, plural, withOffsets,
   shortId, timeOf, tlsLabel, trimId, uid, wildcard,
 } from "./format";
 
@@ -124,17 +124,13 @@ describe("copyText", () => {
   it("uses the clipboard API", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    await copyText("hello");
+    await expect(copyText("hello")).resolves.toBe(true);
     expect(writeText).toHaveBeenCalledWith("hello");
   });
 
-  it("falls back to execCommand when the clipboard API fails", async () => {
+  it("reports false instead of throwing when the clipboard API fails", async () => {
     vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
-    const exec = vi.fn().mockReturnValue(true);
-    document.execCommand = exec;
-    await copyText("fallback");
-    expect(exec).toHaveBeenCalledWith("copy");
-    expect(document.querySelector("textarea")).toBeNull();
+    await expect(copyText("denied")).resolves.toBe(false);
   });
 });
 
@@ -151,5 +147,21 @@ describe("uid", () => {
     } finally {
       Object.defineProperty(crypto, "randomUUID", { value: orig, configurable: true });
     }
+  });
+});
+
+describe("plural", () => {
+  it("adds an s unless the count is one", () => {
+    expect(plural(1, "message")).toBe("1 message");
+    expect(plural(0, "message")).toBe("0 messages");
+    expect(plural(3, "queue")).toBe("3 queues");
+  });
+});
+
+describe("withOffsets", () => {
+  it("gives each piece the offset it starts at and leaves out empty pieces", () => {
+    expect(withOffsets(["", "ab", "c", "", "de"], (s) => s.length)).toEqual([
+      { item: "ab", at: 0 }, { item: "c", at: 2 }, { item: "de", at: 3 },
+    ]);
   });
 });

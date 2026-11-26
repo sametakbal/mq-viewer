@@ -30,7 +30,8 @@ function useResolvedTheme() {
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
   }, []);
-  return theme === "system" ? (systemDark ? "dark" : "light") : theme;
+  if (theme !== "system") return theme;
+  return systemDark ? "dark" : "light";
 }
 
 export default function App() {
@@ -84,7 +85,8 @@ export default function App() {
 
   if (!ready) return <div className="app" data-mq-theme={theme} />;
 
-  const stripe = !conn ? "transparent" : conn.env === "PROD" ? ENV_COLOR.PROD : SWATCHES[conn.color] ?? "transparent";
+  let stripe = "transparent";
+  if (conn) stripe = conn.env === "PROD" ? ENV_COLOR.PROD : SWATCHES[conn.color] ?? "transparent";
   // A tab whose connection failed shows the error card instead of its content.
   const connError = tab && status?.state === "error" && status.error && (tab.kind === "queues" || !browse?.messages.length);
   const showDetail = tab?.kind === "browse" && browse && !browse.detailClosed && !browse.error && browse.selected;
@@ -110,7 +112,7 @@ export default function App() {
       </div>
       <StatusBar />
 
-      {overlay && <div className="scrim" role="presentation" onClick={() => setOverlay(null)} />}
+      {overlay && <button type="button" className="scrim" aria-label="Close" tabIndex={-1} onClick={() => setOverlay(null)} />}
       <ErrorBoundary key={overlay?.kind ?? "none"} onReset={() => setOverlay(null)}>
       {overlay?.kind === "connection" && <ConnectionDrawer key={overlay.connId ?? "new"} connId={overlay.connId} />}
       {overlay?.kind === "put" && <PutDialog key={overlay.connId + overlay.queue} overlay={overlay} />}
@@ -145,8 +147,7 @@ function NoTab() {
             </button>
           )}
           <button className="btn" onClick={() => setOverlay({ kind: "palette" })}>
-            <i className="ph-light ph-magnifying-glass" />Search
-            <span className="kbd" style={{ color: "var(--faint)" }}>Ctrl K</span>
+            <i className="ph-light ph-magnifying-glass" />Search<span className="kbd" style={{ color: "var(--faint)" }}>Ctrl K</span>
           </button>
         </div>
       </div>

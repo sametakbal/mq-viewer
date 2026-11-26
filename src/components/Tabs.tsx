@@ -22,7 +22,10 @@ export default function Tabs() {
         const conn = connections.find((c) => c.id === t.connId);
         const label = t.kind === "queues" ? status[t.connId]?.info?.qmgr ?? conn?.qmgr ?? "QM" : t.queue!;
         const b = browse[t.id];
-        const meta = t.kind === "queues" ? "Queues" : b && !b.loading && !b.error && b.depth >= 0 ? n(b.depth) : "";
+        const depthKnown = b && !b.loading && !b.error && b.depth >= 0;
+        let meta = "";
+        if (t.kind === "queues") meta = "Queues";
+        else if (depthKnown) meta = n(b.depth);
         return (
           <div
             key={t.id}
@@ -52,7 +55,7 @@ export default function Tabs() {
 }
 
 /** Right-click menu of a tab, fixed at the pointer so the tab strip's horizontal scroll does not clip it. */
-function TabMenu({ menu, onClose }: { menu: Menu; onClose: () => void }) {
+function TabMenu({ menu, onClose }: Readonly<{ menu: Menu; onClose: () => void }>) {
   const tabs = useApp((s) => s.tabs);
   const { closeTabs } = useApp.getState();
   const ref = useRef<HTMLDivElement>(null);

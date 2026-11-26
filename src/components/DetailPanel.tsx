@@ -1,15 +1,15 @@
 import { useMemo, useState } from "react";
 import { queueAccess, useApp, type PayloadView, type Tab } from "../state";
 import { api, asMqError } from "../lib/rpc";
-import { b64ToBytes, bytes, copyText, dateOf, idText, isZeroId, n, timeOf } from "../lib/format";
+import { b64ToBytes, bytes, copyText, dateOf, idText, isZeroId, n, timeOf, withOffsets } from "../lib/format";
 import { hexRows, jsonLines, xmlLines, type Line } from "../lib/highlight";
 import { exportMessages, savePayload } from "../lib/transfer";
-import { controlSummary, segments } from "../lib/control";
+import { controlSummary, segments, type Segment } from "../lib/control";
 import type { Message } from "../lib/types";
 import { NO_GET, NO_PUT, resendDraft, visibleMessages } from "./BrowseView";
 import { Icon, press, Segmented, Spinner } from "./ui";
 
-export default function DetailPanel({ tab }: { tab: Tab }) {
+export default function DetailPanel({ tab }: Readonly<{ tab: Tab }>) {
   const b = useApp((s) => s.browse[tab.id]);
   const ccsid = useApp((s) => s.settings.defaultCcsid);
   const showCtl = useApp((s) => s.settings.showControlChars);
@@ -191,7 +191,7 @@ export default function DetailPanel({ tab }: { tab: Tab }) {
   );
 }
 
-function IdLine({ label, value, note, faint, onCopy }: { label: string; value: string; note?: string | null; faint?: boolean; onCopy: () => void }) {
+function IdLine({ label, value, note, faint, onCopy }: Readonly<{ label: string; value: string; note?: string | null; faint?: boolean; onCopy: () => void }>) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "66px minmax(0,1fr) 22px", gap: 8, alignItems: "start" }}>
       <span className="col-head" style={{ paddingTop: 2 }}>{label}</span>
@@ -204,7 +204,7 @@ function IdLine({ label, value, note, faint, onCopy }: { label: string; value: s
   );
 }
 
-function PayloadBody({ m, view, code, hex, showCtl }: { m: Message; view: PayloadView; code: Line[] | null; hex: ReturnType<typeof hexRows>; showCtl: boolean }) {
+function PayloadBody({ m, view, code, hex, showCtl }: Readonly<{ m: Message; view: PayloadView; code: Line[] | null; hex: ReturnType<typeof hexRows>; showCtl: boolean }>) {
   if (view === "hex") {
     const total = Math.ceil(b64ToBytes(m.base64).length / 16);
     return (
@@ -224,7 +224,7 @@ function PayloadBody({ m, view, code, hex, showCtl }: { m: Message; view: Payloa
         {code.map((ln) => (
           <div key={ln.n} style={{ display: "flex" }}>
             <span style={{ width: 34, flex: "none", textAlign: "right", paddingRight: 14, color: "var(--faint)", userSelect: "none" }}>{ln.n}</span>
-            <span style={{ whiteSpace: "pre" }}>{ln.toks.map((t, i) => <span key={i} style={{ color: t.c }}>{t.t}</span>)}</span>
+            <span style={{ whiteSpace: "pre" }}>{withOffsets(ln.toks, (t) => t.t.length).map(({ item: t, at }) => <span key={at} style={{ color: t.c }}>{t.t}</span>)}</span>
           </div>
         ))}
       </>
@@ -234,17 +234,19 @@ function PayloadBody({ m, view, code, hex, showCtl }: { m: Message; view: Payloa
   return <div style={{ padding: "0 14px", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{m.text ?? ""}</div>;
 }
 
+const segLength = (s: Segment) => (s.kind === "text" ? s.text.length : 1);
+
 /** Text with every control character drawn as a small labelled marker; line breaks follow LF (or a lone CR). */
-function ControlText({ text }: { text: string }) {
-  const segs = useMemo(() => segments(text), [text]);
+function ControlText({ text }: Readonly<{ text: string }>) {
+  const segs = useMemo(() => withOffsets(segments(text), segLength), [text]);
   return (
     <div style={{ padding: "0 14px", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
-      {segs.map((s, i) => {
-        if (s.kind === "text") return <span key={i}>{s.text}</span>;
+      {segs.map(({ item: s, at }) => {
+        if (s.kind === "text") return <span key={at}>{s.text}</span>;
         // Line endings and tabs are common and quiet; framing characters (SOH, STX…) stand out.
         const quiet = s.lineEnd || s.code === 9;
         return (
-          <span key={i}>
+          <span key={at}>
             <span
               title={`${s.name} (0x${s.code.toString(16).padStart(2, "0").toUpperCase()})`}
               style={{

@@ -114,7 +114,7 @@ export function explain(err: MqError): Explained {
   }
   return {
     code: err.code, name: err.name, icon: "ph-warning-octagon", edit: "connection",
-    title: err.code ? err.name.replace(/^MQRC_/, "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : "Request failed",
+    title: err.code ? err.name.replace(/^MQRC_/, "").replaceAll("_", " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : "Request failed",
     desc: err.message, causes: [],
   };
 }
@@ -122,6 +122,11 @@ export function explain(err: MqError): Explained {
 /** One-line log text as on the error card: MQ message plus the Java root cause. */
 export function logLine(err: MqError) {
   return [err.message, err.detail].filter(Boolean).join(" — ");
+}
+
+/** "MQRC 2035 MQRC_NOT_AUTHORIZED", or just the name when there is no reason code. */
+export function errText(err: MqError) {
+  return err.code ? `MQRC ${err.code} ${err.name}` : err.name;
 }
 
 export function short(err: MqError) {

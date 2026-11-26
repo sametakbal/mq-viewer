@@ -1,13 +1,20 @@
 import { useState } from "react";
 import { connOf, useApp, type Overlay } from "../../state";
 import { api, asMqError } from "../../lib/rpc";
-import { clock, n } from "../../lib/format";
+import { clock, n, plural } from "../../lib/format";
+import { errText } from "../../lib/mqrc";
 import { exportMessages } from "../../lib/transfer";
-import { Icon, Spinner } from "../ui";
+import { Icon, Spinner, useFocusOnMount } from "../ui";
 
 const EXPORT_MAX = 5000;
 
-export default function PurgeDialog({ overlay }: { overlay: Extract<Overlay, { kind: "purge" }> }) {
+/** The line under the confirmation box. */
+function matchHint(ok: boolean, typed: string) {
+  if (ok) return "Name matches — purge is enabled.";
+  return typed ? "Doesn’t match yet — names are case-sensitive." : "Purge stays disabled until the name matches exactly.";
+}
+
+export default function PurgeDialog({ overlay }: Readonly<{ overlay: Extract<Overlay, { kind: "purge" }> }>) {
   const conn = useApp((s) => connOf(s, overlay.connId));
   const st = useApp((s) => s.status[overlay.connId]);
   const tab = useApp((s) => s.tabs.find((t) => t.kind === "browse" && t.connId === overlay.connId && t.queue === overlay.queue));
@@ -16,6 +23,7 @@ export default function PurgeDialog({ overlay }: { overlay: Extract<Overlay, { k
   const { setOverlay, showToast, refreshBrowse, loadQueues } = useApp.getState();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<"purge" | "export" | null>(null);
+  const inputRef = useFocusOnMount<HTMLInputElement>();
 
   if (!conn) return null;
   const q = overlay.queue;
@@ -42,12 +50,13 @@ export default function PurgeDialog({ overlay }: { overlay: Extract<Overlay, { k
     try {
       const r = await api.purge(conn.id, q);
       setOverlay(null);
-      showToast({ tone: "ok", title: `Purged ${q}`, sub: `${r.removed >= 0 ? `${n(r.removed)} messages removed · ` : ""}${r.method} · ${clock()}` });
+      const removed = r.removed >= 0 ? `${n(r.removed)} messages removed · ` : "";
+      showToast({ tone: "ok", title: `Purged ${q}`, sub: `${removed}${r.method} · ${clock()}` });
       if (tab) void refreshBrowse(tab.id, "reset");
       void loadQueues(conn.id);
     } catch (e) {
       const err = asMqError(e);
-      showToast({ tone: "err", title: `Purge of ${q} failed`, sub: `${err.code ? `MQRC ${err.code} ` : ""}${err.name}` });
+      showToast({ tone: "err", title: `Purge of ${q} failed`, sub: errText(err) });
       setBusy(null);
     }
   };
@@ -71,14 +80,14 @@ export default function PurgeDialog({ overlay }: { overlay: Extract<Overlay, { k
           <Icon name="ph-shield-warning" size={20} />
           <div style={{ flex: 1, fontSize: 12.5, lineHeight: 1.4 }}>
             <b>Production connection.</b> {conn.name} · {st?.info?.qmgr ?? conn.qmgr}
-            {handles > 0 ? ` · ${handles} active input handle${handles === 1 ? "" : "s"} will lose pending messages.` : ""}
+            {handles > 0 ? ` · ${plural(handles, "active input handle")} will lose pending messages.` : ""}
           </div>
         </div>
       )}
       <div style={{ margin: "16px 22px 0", display: "flex", flexDirection: "column", gap: 6 }}>
         <span style={{ fontSize: 12.5, color: "var(--muted)" }}>Type <b className="mono" style={{ color: "var(--text)" }}>{q}</b> to confirm</span>
         <input
-          autoFocus
+          ref={inputRef}
           className="input mono"
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -88,7 +97,7 @@ export default function PurgeDialog({ overlay }: { overlay: Extract<Overlay, { k
           style={{ height: 34, fontSize: 13, borderColor: ok ? "var(--err)" : undefined, boxShadow: ok ? "0 0 0 3px var(--err-bg)" : undefined }}
         />
         <span style={{ fontSize: 11.5, color: ok ? "var(--err)" : "var(--faint)" }}>
-          {ok ? "Name matches — purge is enabled." : text ? "Doesn’t match yet — names are case-sensitive." : "Purge stays disabled until the name matches exactly."}
+          {matchHint(ok, text)}
         </span>
       </div>
       <div className="modal-foot" style={{ marginTop: 18 }}>
